@@ -8,14 +8,21 @@ import {
   ticketIdParamSchema,
   ticketListQuerySchema,
   updateTicketSchema,
+  type TicketAssignee,
+  type TicketDetail,
+  type TicketReply,
+  type TicketRow,
+  type TicketUpdate,
 } from "core";
 import { prisma } from "../db";
+import type { Prisma } from "../generated/prisma/client";
 import { pageWindow } from "../pagination";
 import { requireAuth } from "../require-auth";
 import { HttpError } from "../http-error";
 import { parseBody, parseOrThrow } from "../schemas";
 import { activeFilters, ticketWhere } from "../ticket-filters";
 import { ticketOrderBy } from "../ticket-sort";
+import type { Assert, Json, SameMembers } from "../type-checks";
 
 export const ticketsRouter = express.Router();
 
@@ -43,6 +50,56 @@ const REPLY_SELECT = {
   createdAt: true,
   author: ASSIGNEE_SELECT,
 } as const;
+
+// An email as the thread shows it: bodyText only. bodyHtml is untrusted inbound
+// markup the client must never render, so it stays out of the payload, as do the
+// threading headers (messageId, inReplyTo, references), which only the webhook
+// needs.
+const MESSAGE_SELECT = {
+  id: true,
+  fromEmail: true,
+  fromName: true,
+  subject: true,
+  bodyText: true,
+  receivedAt: true,
+} as const;
+
+// One ticket with its email thread and its staff replies, each oldest first.
+const TICKET_DETAIL_SELECT = {
+  ...TICKET_ROW_SELECT,
+  messages: { orderBy: { receivedAt: "asc" }, select: MESSAGE_SELECT },
+  // The id breaks ties, so replies posted in the same millisecond keep one
+  // order across reloads.
+  replies: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: REPLY_SELECT },
+  // `satisfies`, not `as const`: Prisma's orderBy takes a mutable array.
+} satisfies Prisma.TicketSelect;
+
+// What a PATCH answers with: the editable fields, as saved.
+const TICKET_UPDATE_SELECT = {
+  id: true,
+  status: true,
+  category: true,
+  assignee: ASSIGNEE_SELECT,
+} as const;
+
+// Each select, once res.json has serialized it, is exactly the response type
+// core gives the client (core/src/responses/tickets.ts). A field added, dropped
+// or renamed on one side only fails `bun run typecheck` here.
+export type AssigneeMatchesCore = Assert<
+  SameMembers<Json<Prisma.UserGetPayload<typeof ASSIGNEE_SELECT>>, TicketAssignee>
+>;
+export type TicketRowMatchesCore = Assert<
+  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_ROW_SELECT }>>, TicketRow>
+>;
+export type TicketDetailMatchesCore = Assert<
+  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_DETAIL_SELECT }>>, TicketDetail>
+>;
+export type TicketUpdateMatchesCore = Assert<
+  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_UPDATE_SELECT }>>, TicketUpdate>
+>;
+export type ReplyMatchesCore = Assert<
+  SameMembers<Json<Prisma.ReplyGetPayload<{ select: typeof REPLY_SELECT }>>, TicketReply>
+>;
 
 /** The ticket's id, or a 404 when no ticket has it. For routes that write to one. */
 async function findTicketOr404(id: number): Promise<{ id: number }> {
@@ -98,36 +155,14 @@ ticketsRouter.get("/api/tickets/assignees", requireAuth, async (_req, res) => {
   res.json({ assignees });
 });
 
-// One ticket, its email thread and its staff replies, each oldest first. Same
-// guard as the list.
-// The messages carry bodyText only: bodyHtml is untrusted inbound markup the
-// client must never render, so it stays out of the payload, as do the threading
-// headers (messageId, inReplyTo, references), which only the webhook needs.
+// One ticket, its email thread and its staff replies (TICKET_DETAIL_SELECT).
+// Same guard as the list.
 ticketsRouter.get("/api/tickets/:id", requireAuth, async (req, res) => {
   const id = parseOrThrow(ticketIdParamSchema, req.params.id);
 
   const ticket = await prisma.ticket.findUnique({
     where: { id },
-    select: {
-      ...TICKET_ROW_SELECT,
-      messages: {
-        orderBy: { receivedAt: "asc" },
-        select: {
-          id: true,
-          fromEmail: true,
-          fromName: true,
-          subject: true,
-          bodyText: true,
-          receivedAt: true,
-        },
-      },
-      // The id breaks ties, so replies posted in the same millisecond keep
-      // one order across reloads.
-      replies: {
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: REPLY_SELECT,
-      },
-    },
+    select: TICKET_DETAIL_SELECT,
   });
   if (!ticket) throw new HttpError(404, "ticket not found");
   res.json({ ticket });
@@ -163,7 +198,7 @@ ticketsRouter.patch("/api/tickets/:id", requireAuth, async (req, res) => {
     return tx.ticket.update({
       where: { id: ticket.id },
       data: { assigneeId, status, category },
-      select: { id: true, status: true, category: true, assignee: ASSIGNEE_SELECT },
+      select: TICKET_UPDATE_SELECT,
     });
   });
   if (!updated) throw new HttpError(400, "assignee must be an active user");

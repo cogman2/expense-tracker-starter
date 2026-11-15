@@ -20,10 +20,11 @@ import {
   type SortOrderValue,
   type TicketFilterValues,
   type TicketListQuery,
+  type TicketRow,
   type TicketSortFieldValue,
 } from "core";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getTickets, type TicketRow } from "@/lib/api";
+import { getTickets } from "@/lib/api";
 import { Pager } from "./Pager";
 import { TicketFilters, type TicketFilterChange } from "./TicketFilters";
 import type { TicketLinkState } from "./TicketDetailPage";

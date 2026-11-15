@@ -5,10 +5,11 @@
 export type Assert<T extends true> = T;
 
 /**
- * `true` when A and B are the same set of members, in both directions — e.g. a
- * union in core and the Prisma enum it must match: neither can have a value the
- * other lacks. Wrapped in tuples so unions are compared whole, not member by
- * member.
+ * `true` when A and B are assignable to each other. For unions — a union in core
+ * and the Prisma enum it must match — that means the same members: neither has a
+ * value the other lacks. For object types it means the same keys with matching
+ * types: neither has a field the other lacks. Wrapped in tuples so unions are
+ * compared whole, not member by member.
  */
 export type SameMembers<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
@@ -20,4 +21,36 @@ export type SameMembersRejectsMismatch = Assert<
       ? SameMembers<"a" | "b", "b" | "a">
       : false
     : false
+>;
+
+// Nor may it accept an object with a missing, extra or retyped field: the
+// response checks (./routes/tickets.ts) rely on that.
+export type SameMembersRejectsObjectMismatch = Assert<
+  SameMembers<{ a: string }, { a: string; b: string }> extends false
+    ? SameMembers<{ a: string }, { a: number }> extends false
+      ? SameMembers<{ a: string; b: number | null }, { b: number | null; a: string }>
+      : false
+    : false
+>;
+
+/**
+ * What `res.json(value)` sends for a value of type T, as the client reads it
+ * back: a Date becomes its ISO string, arrays and objects are converted member
+ * by member, and everything else (strings, numbers, booleans, null) is as it
+ * was. Covers what Prisma selects return, not every JSON corner (no toJSON
+ * besides Date's, no undefined, no bigint).
+ */
+export type Json<T> = T extends Date
+  ? string
+  : T extends readonly (infer U)[]
+    ? Json<U>[]
+    : T extends object
+      ? { [K in keyof T]: Json<T[K]> }
+      : T;
+
+export type JsonConvertsDates = Assert<
+  SameMembers<
+    Json<{ at: Date; maybe: Date | null; list: { at: Date }[]; n: number }>,
+    { at: string; maybe: string | null; list: { at: string }[]; n: number }
+  >
 >;

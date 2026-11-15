@@ -12,6 +12,9 @@ import {
   ticketIdParamSchema,
   type CreateReplyInput,
   type TicketCategoryValue,
+  type TicketDetail,
+  type TicketMessage,
+  type TicketReply,
   type TicketStatusValue,
   type UpdateTicketInput,
 } from "core";
@@ -23,9 +26,6 @@ import {
   getAssignees,
   getTicket,
   isNotFound,
-  type TicketDetail,
-  type TicketMessage,
-  type TicketReply,
   updateTicket,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";

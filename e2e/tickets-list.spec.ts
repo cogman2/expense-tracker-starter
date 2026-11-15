@@ -8,6 +8,8 @@ import {
   type SortOrderValue,
   type TicketCategoryValue,
   type TicketSortFieldValue,
+  type TicketPage,
+  type TicketRow,
   type TicketStatusValue,
 } from "core";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
@@ -23,25 +25,6 @@ const SERVER_URL = "http://localhost:3000";
 // (client/src/TicketsPage.test.tsx, client/src/HomePage.test.tsx), and the page
 // offset math in server/src/pagination.test.ts. This spec keeps what needs the
 // real server and database.
-
-type ApiTicket = {
-  id: number;
-  subject: string;
-  status: string;
-  category: TicketCategoryValue | null;
-  createdAt: string;
-  customer: { name: string | null; email: string };
-  assignee: { id: string; name: string } | null;
-};
-type TicketList = {
-  tickets: ApiTicket[];
-  total: number;
-  page: number;
-  pageSize: number;
-  sort: TicketSortFieldValue;
-  order: SortOrderValue;
-  filters: { category?: TicketCategoryValue };
-};
 
 async function agentCookie(): Promise<string> {
   const res = await fetch(`${SERVER_URL}/api/auth/sign-in/email`, {
@@ -74,13 +57,13 @@ async function walkSorted(
   cookie: string,
   sort: TicketSortFieldValue,
   order: SortOrderValue,
-  keep: (t: ApiTicket) => boolean,
+  keep: (t: TicketRow) => boolean,
 ) {
-  const seen = new Map<number, ApiTicket>();
+  const seen = new Map<number, TicketRow>();
   for (let page = 1; ; page++) {
     const res = await listTickets(cookie, `?sort=${sort}&order=${order}&page=${page}`);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as TicketList;
+    const body = (await res.json()) as TicketPage;
     expect(body).toMatchObject({ sort, order });
     if (body.tickets.length === 0) break;
     for (const t of body.tickets) if (keep(t) && !seen.has(t.id)) seen.set(t.id, t);
@@ -90,12 +73,12 @@ async function walkSorted(
 
 /** Walks every page of a category-filtered listing in one pass; returns every ticket, the reported total and filters. */
 async function walkCategory(cookie: string, category: TicketCategoryValue) {
-  const tickets: ApiTicket[] = [];
-  let first: TicketList | undefined;
+  const tickets: TicketRow[] = [];
+  let first: TicketPage | undefined;
   for (let page = 1; ; page++) {
     const res = await listTickets(cookie, `?category=${category}&page=${page}`);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as TicketList;
+    const body = (await res.json()) as TicketPage;
     first ??= body;
     if (body.tickets.length === 0) break;
     tickets.push(...body.tickets);
@@ -117,7 +100,7 @@ test.describe("GET /api/tickets", () => {
     const created = await newTicket();
     const res = await listTickets(await agentCookie());
     expect(res.status).toBe(200);
-    const body = (await res.json()) as TicketList;
+    const body = (await res.json()) as TicketPage;
     expect(body.page).toBe(1);
     expect(body.pageSize).toBe(TICKETS_PAGE_SIZE);
     expect(body.tickets.length).toBeLessThanOrEqual(TICKETS_PAGE_SIZE);
@@ -264,7 +247,7 @@ test.describe("GET /api/tickets", () => {
     // what one full walk collected, and be below the unfiltered total (read after,
     // when it can only have grown).
     expect(total).toBe(tickets.length);
-    const unfiltered = (await (await listTickets(cookie)).json()) as TicketList;
+    const unfiltered = (await (await listTickets(cookie)).json()) as TicketPage;
     expect(unfiltered.filters).toEqual({});
     expect(total).toBeLessThan(unfiltered.total);
   });
@@ -272,7 +255,7 @@ test.describe("GET /api/tickets", () => {
   test("returns an empty page far past the end", async () => {
     const res = await listTickets(await agentCookie(), "?page=99999");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as TicketList;
+    const body = (await res.json()) as TicketPage;
     expect(body.tickets).toEqual([]);
     expect(body.page).toBe(99999);
   });

@@ -4,12 +4,12 @@ import axios from "axios";
 import type {
   CreateReplyInput,
   CreateUserInput,
-  SortOrderValue,
-  TicketCategoryValue,
-  TicketFilterValues,
+  TicketAssignee,
+  TicketDetail,
   TicketListQuery,
-  TicketSortFieldValue,
-  TicketStatusValue,
+  TicketPage,
+  TicketReply,
+  TicketUpdate,
   UpdateTicketInput,
   UpdateUserInput,
   UserRole,
@@ -94,37 +94,6 @@ export async function deleteUser(id: string, signal?: AbortSignal): Promise<void
   await api.delete(`/api/users/${id}`, { signal });
 }
 
-/** The staff user working a ticket — only what showing and picking them needs. */
-export interface TicketAssignee {
-  id: string;
-  name: string;
-}
-
-export interface TicketRow {
-  id: number;
-  subject: string;
-  status: TicketStatusValue;
-  /** Null until someone categorizes the ticket — inbound email arrives without one. */
-  category: TicketCategoryValue | null;
-  createdAt: string;
-  customer: { name: string | null; email: string };
-  /** Null while nobody has picked the ticket up. */
-  assignee: TicketAssignee | null;
-}
-
-/** One page of the ticket list, filtered and ordered as the server was asked. */
-export interface TicketPage {
-  tickets: TicketRow[];
-  /** Every matching ticket, not just this page's. */
-  total: number;
-  page: number;
-  pageSize: number;
-  sort: TicketSortFieldValue;
-  order: SortOrderValue;
-  /** The filters the server applied; only those present, `{}` for none. */
-  filters: TicketFilterValues;
-}
-
 // The server filters and sorts (it is the only side that sees every page), so
 // the filters and sort go out as query params alongside the page. An absent
 // filter is left out of the query string (axios drops undefined params).
@@ -137,33 +106,6 @@ export async function getTickets(
     signal,
   });
   return data;
-}
-
-/** One email in a ticket's thread. Plain text only — the server never sends HTML bodies. */
-export interface TicketMessage {
-  id: string;
-  fromEmail: string;
-  fromName: string | null;
-  subject: string;
-  bodyText: string;
-  receivedAt: string;
-}
-
-/** A staff answer on a ticket. Plain text, like the messages; its author is shown by name only. */
-export interface TicketReply {
-  id: string;
-  body: string;
-  createdAt: string;
-  author: TicketAssignee;
-}
-
-/**
- * One ticket as its detail page shows it: the list row plus its email thread
- * and its staff replies, each oldest first.
- */
-export interface TicketDetail extends TicketRow {
-  messages: TicketMessage[];
-  replies: TicketReply[];
 }
 
 // 404 when no ticket has this id; callers tell that apart from other failures.
@@ -182,9 +124,6 @@ export async function getAssignees(signal?: AbortSignal): Promise<TicketAssignee
   );
   return data.assignees;
 }
-
-/** What PATCH /api/tickets/:id answers with: the ticket's editable fields, as saved. */
-export type TicketUpdate = Pick<TicketRow, "id" | "status" | "category" | "assignee">;
 
 // Changes any of a ticket's assignee, status and category; absent fields stay as
 // they are, and null unassigns or uncategorizes. Answers with the fields as saved.

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField } from "core";
+import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField, type TicketAssignee } from "core";
 import { SERVER_URL, adminCookie, agentCookie, patchTicket } from "./api-helpers";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { db } from "./db";
@@ -9,19 +9,18 @@ import { createTicket, uid } from "./inbound-helpers";
 // client/src/TicketDetailPage.test.tsx and TicketsPage.test.tsx; this spec keeps
 // what needs the real stack: PATCH /api/tickets/:id, GET /api/tickets/assignees,
 // persistence, and the soft-delete cascade (server/src/routes/{tickets,users}.ts).
-type Assignee = { id: string; name: string };
 type ApiUser = { id: string; name: string; email: string };
 
-async function getTicketAssignee(id: number, cookie: string): Promise<Assignee | null> {
+async function getTicketAssignee(id: number, cookie: string): Promise<TicketAssignee | null> {
   const res = await fetch(`${SERVER_URL}/api/tickets/${id}`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { ticket: { assignee: Assignee | null } }).ticket.assignee;
+  return ((await res.json()) as { ticket: { assignee: TicketAssignee | null } }).ticket.assignee;
 }
 
-async function getAssignees(cookie: string): Promise<Assignee[]> {
+async function getAssignees(cookie: string): Promise<TicketAssignee[]> {
   const res = await fetch(`${SERVER_URL}/api/tickets/assignees`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { assignees: Assignee[] }).assignees;
+  return ((await res.json()) as { assignees: TicketAssignee[] }).assignees;
 }
 
 async function seededId(email: string): Promise<string> {

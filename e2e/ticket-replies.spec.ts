@@ -1,19 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { SERVER_URL, adminCookie, agentCookie, postReply, signInCookie } from "./api-helpers";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
-import { Role } from "core";
+import { Role, type TicketReply } from "core";
 import { db } from "./db";
 import { createTicket } from "./inbound-helpers";
 
 // POST /api/tickets/:id/replies against the real stack. Rendering, client
 // validation and the schema's full rule matrix live in
 // client/src/TicketDetailPage.test.tsx and core/src/schemas/tickets.test.ts.
-type Reply = { id: string; body: string; createdAt: string; author: { id: string; name: string } };
 
-async function getReplies(ticketId: number, cookie: string): Promise<Reply[]> {
+async function getReplies(ticketId: number, cookie: string): Promise<TicketReply[]> {
   const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as { ticket: { replies: Reply[] } };
+  const { ticket } = (await res.json()) as { ticket: { replies: TicketReply[] } };
   return ticket.replies;
 }
 
@@ -58,7 +57,7 @@ test.describe("POST /api/tickets/:id/replies", () => {
       cookie,
     );
     expect(res.status).toBe(201);
-    const { reply } = (await res.json()) as { reply: Reply };
+    const { reply } = (await res.json()) as { reply: TicketReply };
     expect(reply).toMatchObject({
       body: "Thanks for reaching out.",
       author: { id: agent.id, name: agent.name },

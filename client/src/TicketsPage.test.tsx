@@ -2,12 +2,18 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { SortOrder, TicketCategory, TicketSortField, TicketStatus } from "core";
+import {
+  SortOrder,
+  TicketCategory,
+  TicketSortField,
+  TicketStatus,
+  type TicketPage,
+  type TicketRow,
+} from "core";
 import { renderWithQuery } from "./testRender";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { TicketDetailPage } from "./TicketDetailPage";
 import { TicketsPage } from "./TicketsPage";
-import type { TicketPage, TicketRow } from "./lib/api";
 
 // The page runs against the real lib/api module; only the network is faked, so
 // these specs also cover getTickets' URL and query string.

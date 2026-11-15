@@ -7,12 +7,14 @@ import {
   TicketCategory,
   TicketStatus,
   type CreateReplyInput,
+  type TicketAssignee,
+  type TicketDetail,
+  type TicketReply,
   type UpdateTicketInput,
 } from "core";
 import { renderWithQuery } from "./testRender";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { TicketDetailPage } from "./TicketDetailPage";
-import type { TicketAssignee, TicketDetail, TicketReply } from "./lib/api";
 
 // Runs against the real lib/api module; only the network is faked, so these
 // specs also cover getTicket's URL.
