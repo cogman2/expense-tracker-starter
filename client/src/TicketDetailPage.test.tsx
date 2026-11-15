@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { TicketCategory, TicketStatus } from "core";
+import {
+  REPLY_MAX_LENGTH,
+  TicketCategory,
+  TicketStatus,
+  type CreateReplyInput,
+  type UpdateTicketInput,
+} from "core";
 import { renderWithQuery } from "./testRender";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { TicketDetailPage } from "./TicketDetailPage";
 import type { TicketAssignee, TicketDetail, TicketReply } from "./lib/api";
-import { REPLY_MAX_LENGTH, type CreateReplyInput, type UpdateTicketInput } from "core";
 
 // Runs against the real lib/api module; only the network is faked, so these
 // specs also cover getTicket's URL.
@@ -489,6 +494,9 @@ describe("TicketDetailPage replies", () => {
     await user.click(await sendButton());
 
     expect(await screen.findByRole("alert")).toHaveTextContent("reply body is required");
+    // Screen readers announce the box as invalid and read the message with it.
+    expect(await replyBox()).toHaveAttribute("aria-invalid", "true");
+    expect(await replyBox()).toHaveAccessibleDescription("reply body is required");
     expect(postCalls()).toEqual([]);
   });
 
@@ -523,14 +531,15 @@ describe("TicketDetailPage replies", () => {
     expect(postCalls()).toHaveLength(1);
   });
 
-  test("sending posts the trimmed body, adds the reply and clears the box", async () => {
+  test("sending posts the trimmed body, lists the saved reply at once and clears the box", async () => {
     const user = userEvent.setup();
-    // Like the real server, the refetch after posting sees the new reply.
-    let replies: TicketReply[] = [];
-    respond = () => ({ status: 200, data: { ticket: detail({ replies }) } });
-    respondReply = (body) => {
-      replies = [replyFrom(body)];
-      return { status: 201, data: { reply: replies[0] } };
+    // The refetch after posting never lands, so the reply listed is the one the
+    // form wrote into the cache from the POST's answer.
+    let loaded = false;
+    respond = () => {
+      if (loaded) return { status: 200, pending: true };
+      loaded = true;
+      return { status: 200, data: { ticket: detail() } };
     };
     renderAt();
 
@@ -545,6 +554,33 @@ describe("TicketDetailPage replies", () => {
       ["/api/tickets/42/replies", { body: "Fixed it for you." }],
     ]);
     await waitFor(async () => expect(await replyBox()).toHaveValue(""));
+  });
+
+  test("after sending, the thread refetches and picks up others' replies too", async () => {
+    const user = userEvent.setup();
+    // Sam's reply lands; meanwhile Alex replied too. Only a refetch brings Alex's in.
+    let replies: TicketReply[] = [];
+    respond = () => ({ status: 200, data: { ticket: detail({ replies }) } });
+    respondReply = (body) => {
+      const mine = replyFrom(body);
+      replies = [OLDER, mine];
+      return { status: 201, data: { reply: mine } };
+    };
+    renderAt();
+
+    await user.type(await replyBox(), "Fixed it for you.");
+    await user.click(await sendButton());
+
+    await waitFor(async () =>
+      expect(
+        within(await repliesList())
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        expect.stringContaining("Try resetting your password."),
+        expect.stringContaining("Fixed it for you."),
+      ]),
+    );
   });
 
   test("disables sending while the reply is in flight", async () => {
