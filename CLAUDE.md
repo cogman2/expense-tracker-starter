@@ -57,13 +57,16 @@ duplication is what the package exists to prevent. In practice:
 - **Client-only schemas may stay local.** `loginSchema` in `client/src/LoginPage.tsx`
   describes no payload this server validates (Better Auth owns sign-in), so it
   lives with its component and keeps UI wording.
-- API **responses** are typed in `core/src/responses/` (`TicketRow`,
-  `TicketDetail`, …) and used by the client and e2e specs. The server asserts
-  at compile time that each Prisma select, once serialized (`Json<T>` in
-  `server/src/type-checks.ts`), is exactly that type — see
-  `TicketRowMatchesCore` in `server/src/routes/tickets.ts` — so changing a
-  select without the type fails typecheck. The client still casts responses
-  rather than parsing them: a deliberate limit.
+- API **responses** are typed in `core/src/responses/`, wrapper keys included
+  (`TicketDetailResponse = { ticket: TicketDetail }`, `TicketPage`, …), and the
+  client (`client/src/lib/api.ts`) and e2e specs read answers as those types.
+  A route declares its response type
+  (`ticketsRouter.get<{ id: string }, TicketDetailResponse>(…)`) and sends with
+  `sendJson(res, body)` (`server/src/send-json.ts`), which compiles only when
+  the body, once serialized (`Json<T>`), is *exactly* that type (`Equal<A, B>`
+  in `server/src/type-checks.ts`). A field added, dropped, renamed or retyped on
+  either side fails typecheck. The client still casts responses rather than
+  parsing them: a deliberate limit.
 - The 400 messages are part of the API: `e2e/user-creation.spec.ts` asserts their
   wording and `core/src/users.test.ts` pins the parsing rules, so changing a
   message means updating both.

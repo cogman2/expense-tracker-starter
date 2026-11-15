@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { SERVER_URL, adminCookie, agentCookie, postReply, signInCookie } from "./api-helpers";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
-import { Role, type TicketReply } from "core";
+import { Role, type CreateReplyResponse, type TicketDetailResponse, type TicketReply } from "core";
 import { db } from "./db";
 import { createTicket } from "./inbound-helpers";
 
@@ -12,7 +12,7 @@ import { createTicket } from "./inbound-helpers";
 async function getReplies(ticketId: number, cookie: string): Promise<TicketReply[]> {
   const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as { ticket: { replies: TicketReply[] } };
+  const { ticket } = (await res.json()) as TicketDetailResponse;
   return ticket.replies;
 }
 
@@ -57,7 +57,7 @@ test.describe("POST /api/tickets/:id/replies", () => {
       cookie,
     );
     expect(res.status).toBe(201);
-    const { reply } = (await res.json()) as { reply: TicketReply };
+    const { reply } = (await res.json()) as CreateReplyResponse;
     expect(reply).toMatchObject({
       body: "Thanks for reaching out.",
       author: { id: agent.id, name: agent.name },

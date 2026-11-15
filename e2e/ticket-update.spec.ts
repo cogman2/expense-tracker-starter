@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { TicketCategory, TicketStatus, type TicketAssignee, type TicketDetail } from "core";
+import { TicketCategory, TicketStatus, type TicketAssignee, type TicketDetail, type TicketDetailResponse } from "core";
 import { SERVER_URL, agentCookie, patchTicket } from "./api-helpers";
 import { ADMIN } from "./auth-helpers";
 import { db } from "./db";
@@ -14,7 +14,7 @@ import { createTicket } from "./inbound-helpers";
 async function getTicket(id: number, cookie: string): Promise<TicketDetail> {
   const res = await fetch(`${SERVER_URL}/api/tickets/${id}`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as { ticket: TicketDetail };
+  const { ticket } = (await res.json()) as TicketDetailResponse;
   return ticket;
 }
 

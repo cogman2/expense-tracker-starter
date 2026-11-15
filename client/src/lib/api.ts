@@ -2,14 +2,18 @@
 // (Better Auth is the exception — it ships its own fetch layer, see auth-client).
 import axios from "axios";
 import type {
+  AssigneesResponse,
   CreateReplyInput,
+  CreateReplyResponse,
   CreateUserInput,
   TicketAssignee,
   TicketDetail,
+  TicketDetailResponse,
   TicketListQuery,
   TicketPage,
   TicketReply,
   TicketUpdate,
+  TicketUpdateResponse,
   UpdateTicketInput,
   UpdateUserInput,
   UserRole,
@@ -110,7 +114,7 @@ export async function getTickets(
 
 // 404 when no ticket has this id; callers tell that apart from other failures.
 export async function getTicket(id: number, signal?: AbortSignal): Promise<TicketDetail> {
-  const { data } = await api.get<{ ticket: TicketDetail }>(`/api/tickets/${id}`, {
+  const { data } = await api.get<TicketDetailResponse>(`/api/tickets/${id}`, {
     signal,
   });
   return data.ticket;
@@ -118,7 +122,7 @@ export async function getTicket(id: number, signal?: AbortSignal): Promise<Ticke
 
 // Every active staff user a ticket can be assigned to, by name.
 export async function getAssignees(signal?: AbortSignal): Promise<TicketAssignee[]> {
-  const { data } = await api.get<{ assignees: TicketAssignee[] }>(
+  const { data } = await api.get<AssigneesResponse>(
     "/api/tickets/assignees",
     { signal },
   );
@@ -132,7 +136,7 @@ export async function updateTicket(
   input: UpdateTicketInput,
   signal?: AbortSignal,
 ): Promise<TicketUpdate> {
-  const { data } = await api.patch<{ ticket: TicketUpdate }>(`/api/tickets/${id}`, input, {
+  const { data } = await api.patch<TicketUpdateResponse>(`/api/tickets/${id}`, input, {
     signal,
   });
   return data.ticket;
@@ -145,7 +149,7 @@ export async function createReply(
   input: CreateReplyInput,
   signal?: AbortSignal,
 ): Promise<TicketReply> {
-  const { data } = await api.post<{ reply: TicketReply }>(
+  const { data } = await api.post<CreateReplyResponse>(
     `/api/tickets/${ticketId}/replies`,
     input,
     { signal },

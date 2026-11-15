@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField, type TicketAssignee } from "core";
+import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField, type AssigneesResponse, type TicketAssignee, type TicketDetailResponse } from "core";
 import { SERVER_URL, adminCookie, agentCookie, patchTicket } from "./api-helpers";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { db } from "./db";
@@ -14,13 +14,13 @@ type ApiUser = { id: string; name: string; email: string };
 async function getTicketAssignee(id: number, cookie: string): Promise<TicketAssignee | null> {
   const res = await fetch(`${SERVER_URL}/api/tickets/${id}`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { ticket: { assignee: TicketAssignee | null } }).ticket.assignee;
+  return ((await res.json()) as TicketDetailResponse).ticket.assignee;
 }
 
 async function getAssignees(cookie: string): Promise<TicketAssignee[]> {
   const res = await fetch(`${SERVER_URL}/api/tickets/assignees`, { headers: { Cookie: cookie } });
   expect(res.status).toBe(200);
-  return ((await res.json()) as { assignees: TicketAssignee[] }).assignees;
+  return ((await res.json()) as AssigneesResponse).assignees;
 }
 
 async function seededId(email: string): Promise<string> {

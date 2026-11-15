@@ -8,11 +8,11 @@ import {
   ticketIdParamSchema,
   ticketListQuerySchema,
   updateTicketSchema,
-  type TicketAssignee,
-  type TicketDetail,
-  type TicketReply,
-  type TicketRow,
-  type TicketUpdate,
+  type AssigneesResponse,
+  type CreateReplyResponse,
+  type TicketDetailResponse,
+  type TicketPage,
+  type TicketUpdateResponse,
 } from "core";
 import { prisma } from "../db";
 import type { Prisma } from "../generated/prisma/client";
@@ -22,7 +22,7 @@ import { HttpError } from "../http-error";
 import { parseBody, parseOrThrow } from "../schemas";
 import { activeFilters, ticketWhere } from "../ticket-filters";
 import { ticketOrderBy } from "../ticket-sort";
-import type { Assert, Json, SameMembers } from "../type-checks";
+import { sendJson } from "../send-json";
 
 export const ticketsRouter = express.Router();
 
@@ -82,25 +82,6 @@ const TICKET_UPDATE_SELECT = {
   assignee: ASSIGNEE_SELECT,
 } as const;
 
-// Each select, once res.json has serialized it, is exactly the response type
-// core gives the client (core/src/responses/tickets.ts). A field added, dropped
-// or renamed on one side only fails `bun run typecheck` here.
-export type AssigneeMatchesCore = Assert<
-  SameMembers<Json<Prisma.UserGetPayload<typeof ASSIGNEE_SELECT>>, TicketAssignee>
->;
-export type TicketRowMatchesCore = Assert<
-  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_ROW_SELECT }>>, TicketRow>
->;
-export type TicketDetailMatchesCore = Assert<
-  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_DETAIL_SELECT }>>, TicketDetail>
->;
-export type TicketUpdateMatchesCore = Assert<
-  SameMembers<Json<Prisma.TicketGetPayload<{ select: typeof TICKET_UPDATE_SELECT }>>, TicketUpdate>
->;
-export type ReplyMatchesCore = Assert<
-  SameMembers<Json<Prisma.ReplyGetPayload<{ select: typeof REPLY_SELECT }>>, TicketReply>
->;
-
 /** The ticket's id, or a 404 when no ticket has it. For routes that write to one. */
 async function findTicketOr404(id: number): Promise<{ id: number }> {
   const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true } });
@@ -116,7 +97,7 @@ async function findTicketOr404(id: number): Promise<{ id: number }> {
 // ties by id, so a ticket can't appear on two pages or on none. A page past the
 // end is an empty list, not an error. Explicit `select` keeps the payload to
 // what the list shows — no message bodies.
-ticketsRouter.get("/api/tickets", requireAuth, async (req, res) => {
+ticketsRouter.get<Record<string, string>, TicketPage>("/api/tickets", requireAuth, async (req, res) => {
   const query = parseOrThrow(ticketListQuerySchema, req.query);
   const { page, sort, order } = query;
   const filters = activeFilters(query);
@@ -132,7 +113,7 @@ ticketsRouter.get("/api/tickets", requireAuth, async (req, res) => {
     prisma.ticket.count({ where }),
   ]);
 
-  res.json({
+  sendJson(res, {
     tickets,
     total,
     page,
@@ -146,18 +127,22 @@ ticketsRouter.get("/api/tickets", requireAuth, async (req, res) => {
 // The staff a ticket can be assigned to: every active user, admin or agent, by
 // name. Registered before /api/tickets/:id, which would otherwise take
 // "assignees" as an id and answer 400.
-ticketsRouter.get("/api/tickets/assignees", requireAuth, async (_req, res) => {
-  const assignees = await prisma.user.findMany({
-    where: { deletedAt: null },
-    select: ASSIGNEE_SELECT.select,
-    orderBy: [{ name: "asc" }, { id: "asc" }],
-  });
-  res.json({ assignees });
-});
+ticketsRouter.get<Record<string, string>, AssigneesResponse>(
+  "/api/tickets/assignees",
+  requireAuth,
+  async (_req, res) => {
+    const assignees = await prisma.user.findMany({
+      where: { deletedAt: null },
+      select: ASSIGNEE_SELECT.select,
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+    sendJson(res, { assignees });
+  },
+);
 
 // One ticket, its email thread and its staff replies (TICKET_DETAIL_SELECT).
 // Same guard as the list.
-ticketsRouter.get("/api/tickets/:id", requireAuth, async (req, res) => {
+ticketsRouter.get<{ id: string }, TicketDetailResponse>("/api/tickets/:id", requireAuth, async (req, res) => {
   const id = parseOrThrow(ticketIdParamSchema, req.params.id);
 
   const ticket = await prisma.ticket.findUnique({
@@ -165,7 +150,7 @@ ticketsRouter.get("/api/tickets/:id", requireAuth, async (req, res) => {
     select: TICKET_DETAIL_SELECT,
   });
   if (!ticket) throw new HttpError(404, "ticket not found");
-  res.json({ ticket });
+  sendJson(res, { ticket });
 });
 
 // A partial update of the ticket: its assignee ({ assigneeId: null } unassigns),
@@ -180,7 +165,7 @@ ticketsRouter.get("/api/tickets/:id", requireAuth, async (req, res) => {
 // and the user then reads as gone (400); one that starts after waits for this
 // commit, then unassigns the ticket. Checked separately, a ticket could be left
 // assigned to a deleted user.
-ticketsRouter.patch("/api/tickets/:id", requireAuth, async (req, res) => {
+ticketsRouter.patch<{ id: string }, TicketUpdateResponse>("/api/tickets/:id", requireAuth, async (req, res) => {
   const id = parseOrThrow(ticketIdParamSchema, req.params.id);
   // Undefined fields are skipped by Prisma, so only what was sent changes.
   const { assigneeId, status, category } = parseBody(updateTicketSchema, req.body);
@@ -202,14 +187,14 @@ ticketsRouter.patch("/api/tickets/:id", requireAuth, async (req, res) => {
     });
   });
   if (!updated) throw new HttpError(400, "assignee must be an active user");
-  res.json({ ticket: updated });
+  sendJson(res, { ticket: updated });
 });
 
 // Posts a staff reply to the ticket, authored by whoever is signed in. Any
 // signed-in user may, as with PATCH: answering tickets is the agent's job.
 // Nothing is emailed yet — outbound delivery comes with Phase 6 — so this only
 // stores the reply for the thread.
-ticketsRouter.post("/api/tickets/:id/replies", requireAuth, async (req, res) => {
+ticketsRouter.post<{ id: string }, CreateReplyResponse>("/api/tickets/:id/replies", requireAuth, async (req, res) => {
   const id = parseOrThrow(ticketIdParamSchema, req.params.id);
   const { body } = parseBody(createReplySchema, req.body);
 
@@ -221,5 +206,5 @@ ticketsRouter.post("/api/tickets/:id/replies", requireAuth, async (req, res) => 
     data: { ticketId: ticket.id, authorId: req.auth!.user.id, body },
     select: REPLY_SELECT,
   });
-  res.status(201).json({ reply });
+  sendJson(res, { reply }, 201);
 });

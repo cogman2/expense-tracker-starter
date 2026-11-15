@@ -23,13 +23,32 @@ export type SameMembersRejectsMismatch = Assert<
     : false
 >;
 
-// Nor may it accept an object with a missing, extra or retyped field: the
-// response checks (./routes/tickets.ts) rely on that.
-export type SameMembersRejectsObjectMismatch = Assert<
-  SameMembers<{ a: string }, { a: string; b: string }> extends false
-    ? SameMembers<{ a: string }, { a: number }> extends false
-      ? SameMembers<{ a: string; b: number | null }, { b: number | null; a: string }>
-      : false
+/**
+ * `true` only when A and B are the same type: same keys, same field types, and
+ * the same optional and readonly modifiers, at every depth. Stricter than
+ * SameMembers, which lets a field that is optional on one side and absent on
+ * the other through — the response checks (./send-json.ts) can't allow that,
+ * or a field core promises and the server never sends would compile.
+ */
+export type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+// Equal must reject a retyped or optional-only field, nested too, and must accept the same shape written two ways (an interface that
+// extends another, against one flat object type), or the response checks would
+// either pass vacuously or fail on types that are really the same.
+interface EqualBase {
+  a: string;
+}
+interface EqualExtended extends EqualBase {
+  list: { at: string }[];
+}
+export type EqualRejectsMismatch = Assert<
+  [
+    Equal<{ a: string }, { a: number }>,
+    Equal<{ a: string }, { a: string; b?: string }>,
+    Equal<{ list: { at: string }[] }, { list: { at: string; x?: number }[] }>,
+  ] extends [false, false, false]
+    ? Equal<EqualExtended, { a: string; list: { at: string }[] }>
     : false
 >;
 
@@ -49,7 +68,7 @@ export type Json<T> = T extends Date
       : T;
 
 export type JsonConvertsDates = Assert<
-  SameMembers<
+  Equal<
     Json<{ at: Date; maybe: Date | null; list: { at: Date }[]; n: number }>,
     { at: string; maybe: string | null; list: { at: string }[]; n: number }
   >

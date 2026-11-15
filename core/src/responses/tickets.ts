@@ -1,7 +1,7 @@
-// What the ticket API answers with. Plain types, not schemas: the client casts
-// responses rather than parsing them. The server checks at compile time that
-// each Prisma select it sends produces exactly these shapes once serialized to
-// JSON (server/src/routes/tickets.ts), so the two can't drift apart unnoticed.
+// What the ticket API answers with, wrapper keys included. Plain types, not
+// schemas: the client casts responses rather than parsing them. Each route sends
+// through sendJson (server/src/send-json.ts), which compiles only when the body
+// serializes to exactly the type here, so the two can't drift apart unnoticed.
 import type { SortOrderValue, TicketCategoryValue, TicketSortFieldValue, TicketStatusValue } from "../constants/tickets";
 import type { TicketFilterValues } from "../filters/tickets";
 
@@ -23,7 +23,7 @@ export interface TicketRow {
   assignee: TicketAssignee | null;
 }
 
-/** One page of the ticket list, filtered and ordered as the server was asked. */
+/** GET /api/tickets: one page of the list, filtered and ordered as the server was asked. */
 export interface TicketPage {
   tickets: TicketRow[];
   /** Every matching ticket, not just this page's. */
@@ -65,3 +65,23 @@ export interface TicketDetail extends TicketRow {
 
 /** What PATCH /api/tickets/:id answers with: the ticket's editable fields, as saved. */
 export type TicketUpdate = Pick<TicketRow, "id" | "status" | "category" | "assignee">;
+
+/** GET /api/tickets/:id. 404 when no ticket has the id. */
+export interface TicketDetailResponse {
+  ticket: TicketDetail;
+}
+
+/** GET /api/tickets/assignees: every active staff user, by name. */
+export interface AssigneesResponse {
+  assignees: TicketAssignee[];
+}
+
+/** PATCH /api/tickets/:id. */
+export interface TicketUpdateResponse {
+  ticket: TicketUpdate;
+}
+
+/** POST /api/tickets/:id/replies: 201 with the reply as stored. */
+export interface CreateReplyResponse {
+  reply: TicketReply;
+}
