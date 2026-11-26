@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useId, useRef } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -12,8 +12,7 @@ import {
   ticketIdParamSchema,
   type CreateReplyInput,
   type TicketCategoryValue,
-  type TicketDetail,
-  type TicketMessage,
+  type TicketDetail as TicketDetailData,
   type TicketReply,
   type TicketStatusValue,
   type UpdateTicketInput,
@@ -29,6 +28,7 @@ import {
   updateTicket,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { Detail, TicketDetail, formatDateTime } from "./TicketDetail";
 
 /**
  * What the list hands its subject links (client/src/TicketsPage.tsx): the list's
@@ -37,9 +37,6 @@ import { queryKeys } from "@/lib/queryKeys";
 export interface TicketLinkState {
   listSearch?: string;
 }
-
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString();
-const formatDateTime = (iso: string) => new Date(iso).toLocaleString();
 
 function BackLink() {
   const state = useLocation().state as TicketLinkState | null;
@@ -50,33 +47,6 @@ function BackLink() {
     >
       ← Back to tickets
     </Link>
-  );
-}
-
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-gray-500">{label}</dt>
-      <dd className="mt-0.5 break-words">{children}</dd>
-    </div>
-  );
-}
-
-function Message({ message }: { message: TicketMessage }) {
-  return (
-    <li className="rounded-md border border-gray-200 p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-medium">
-          {message.fromName ? `${message.fromName} <${message.fromEmail}>` : message.fromEmail}
-        </span>
-        <time dateTime={message.receivedAt} className="text-gray-500">
-          {formatDateTime(message.receivedAt)}
-        </time>
-      </div>
-      {/* Plain text only: the server never sends the HTML body, and
-          whitespace-pre-wrap keeps the email's own line breaks. */}
-      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{message.bodyText}</p>
-    </li>
   );
 }
 
@@ -134,7 +104,7 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
     } finally {
       sending.current = false;
     }
-    queryClient.setQueryData<TicketDetail>(queryKeys.tickets.detail(ticketId), (old) =>
+    queryClient.setQueryData<TicketDetailData>(queryKeys.tickets.detail(ticketId), (old) =>
       old && !old.replies.some((r) => r.id === reply.id)
         ? { ...old, replies: [...old.replies, reply] }
         : old,
@@ -183,12 +153,12 @@ function useTicketUpdate(ticketId: number) {
   return useMutation({
     mutationFn: (input: UpdateTicketInput) => updateTicket(ticketId, input),
     onSuccess: (saved, input) => {
-      const changes: Partial<TicketDetail> = {
+      const changes: Partial<TicketDetailData> = {
         ...(input.assigneeId !== undefined && { assignee: saved.assignee }),
         ...(input.status !== undefined && { status: saved.status }),
         ...(input.category !== undefined && { category: saved.category }),
       };
-      queryClient.setQueryData<TicketDetail>(queryKeys.tickets.detail(ticketId), (old) =>
+      queryClient.setQueryData<TicketDetailData>(queryKeys.tickets.detail(ticketId), (old) =>
         old ? { ...old, ...changes } : old,
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.tickets.all });
@@ -254,7 +224,7 @@ const STATUS_OPTIONS = TICKET_STATUSES.map((status) => ({
 }));
 
 /** Where the ticket stands, changeable by any signed-in user. */
-function StatusDetail({ ticket }: { ticket: TicketDetail }) {
+function StatusDetail({ ticket }: { ticket: TicketDetailData }) {
   const update = useTicketUpdate(ticket.id);
   return (
     <PickerDetail
@@ -278,7 +248,7 @@ const CATEGORY_OPTIONS = [
 ];
 
 /** What the ticket is about; "—" (null) until someone categorizes it, and can go back to it. */
-function CategoryDetail({ ticket }: { ticket: TicketDetail }) {
+function CategoryDetail({ ticket }: { ticket: TicketDetailData }) {
   const update = useTicketUpdate(ticket.id);
   return (
     <PickerDetail
@@ -298,7 +268,7 @@ function CategoryDetail({ ticket }: { ticket: TicketDetail }) {
  * Who works the ticket, changeable by any signed-in user. Without the staff
  * list there is nothing to pick from, so it reads as text.
  */
-function AssigneeDetail({ ticket }: { ticket: TicketDetail }) {
+function AssigneeDetail({ ticket }: { ticket: TicketDetailData }) {
   const update = useTicketUpdate(ticket.id);
   const assignees = useQuery({
     queryKey: queryKeys.tickets.assignees,
@@ -329,42 +299,16 @@ function AssigneeDetail({ ticket }: { ticket: TicketDetail }) {
   );
 }
 
-function TicketView({ ticket }: { ticket: TicketDetail }) {
-  const messagesHeadingId = useId();
+function TicketView({ ticket }: { ticket: TicketDetailData }) {
   const repliesHeadingId = useId();
   return (
     <>
-      <h1 className="text-2xl font-bold break-words">{ticket.subject}</h1>
-      <dl className="mt-6 grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+      <TicketDetail ticket={ticket}>
         <Detail label="Ticket #">#{ticket.id}</Detail>
         <StatusDetail ticket={ticket} />
         <CategoryDetail ticket={ticket} />
-        <Detail label="Customer">
-          {ticket.customer.name ? (
-            <>
-              {ticket.customer.name}
-              <span className="block text-gray-500">{ticket.customer.email}</span>
-            </>
-          ) : (
-            ticket.customer.email
-          )}
-        </Detail>
         <AssigneeDetail ticket={ticket} />
-        <Detail label="Created">{formatDate(ticket.createdAt)}</Detail>
-      </dl>
-
-      <h2 id={messagesHeadingId} className="mt-8 text-lg font-semibold">
-        Messages
-      </h2>
-      {ticket.messages.length === 0 ? (
-        <p className="mt-3 text-sm text-gray-500">No messages.</p>
-      ) : (
-        <ol aria-labelledby={messagesHeadingId} className="mt-3 space-y-4">
-          {ticket.messages.map((message) => (
-            <Message key={message.id} message={message} />
-          ))}
-        </ol>
-      )}
+      </TicketDetail>
 
       <h2 id={repliesHeadingId} className="mt-8 text-lg font-semibold">
         Replies

@@ -4,8 +4,9 @@ import { AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { db } from "./db";
 import { buildEmail, createTicket, send, uid } from "./inbound-helpers";
 
-// Rendering, 404/error states and the back-link round trip are unit-tested in
-// client/src/TicketDetailPage.test.tsx; this spec keeps what needs the real stack.
+// Rendering is component-tested in client/src/TicketDetail.test.tsx (subject,
+// customer, date, thread) and client/src/TicketDetailPage.test.tsx (editable
+// fields, 404/error states, the back link); this spec keeps what needs the real stack.
 const SERVER_URL = "http://localhost:3000";
 
 async function agentCookie(): Promise<string> {

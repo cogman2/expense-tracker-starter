@@ -127,31 +127,26 @@ function renderAt(url = "/tickets/42") {
 }
 
 describe("TicketDetailPage", () => {
-  test("requests the ticket in the URL and shows its details", async () => {
+  // The basics (customer, date, thread) are TicketDetail's: see TicketDetail.test.tsx.
+  test("requests the ticket in the URL and shows it, with its editable fields", async () => {
     renderAt();
 
     expect(await screen.findByRole("heading", { name: "Can't log in" })).toBeInTheDocument();
     expect(httpCalls()[0]?.url).toBe("/api/tickets/42");
-    for (const text of ["#42", "Jane Doe", "jane@example.com"]) {
-      expect(screen.getAllByText(text).length).toBeGreaterThan(0);
-    }
+    expect(screen.getByText("#42")).toBeInTheDocument();
     expect(await statusSelect()).toHaveDisplayValue("Open");
     expect(await categorySelect()).toHaveDisplayValue("Technical Question");
-    expect(
-      screen.getByText(new Date("2026-10-01T12:00:00.000Z").toLocaleDateString()),
-    ).toBeInTheDocument();
   });
 
-  test("shows the thread oldest first, by name or by address", async () => {
+  test("puts the editable fields above the thread, not under its heading", async () => {
     renderAt();
 
-    const messages = within(await screen.findByRole("list")).getAllByRole("listitem");
-    expect(messages).toHaveLength(2);
-    expect(messages[0]).toHaveTextContent("Jane Doe <jane@example.com>");
-    expect(messages[0]).toHaveTextContent("I can't log in.");
-    expect(messages[1]).toHaveTextContent("jane@example.com");
-    expect(messages[1]).not.toHaveTextContent("Jane Doe");
-    expect(messages[1]).toHaveTextContent("Still broken.");
+    const messagesHeading = await screen.findByRole("heading", { name: "Messages" });
+    for (const field of [await statusSelect(), await categorySelect(), await assigneeSelect()]) {
+      expect(
+        field.compareDocumentPosition(messagesHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
   });
 
   test("shows a dash for an uncategorized ticket", async () => {
@@ -159,13 +154,6 @@ describe("TicketDetailPage", () => {
     renderAt();
 
     expect(await categorySelect()).toHaveDisplayValue("—");
-  });
-
-  test("says when the ticket has no messages", async () => {
-    respond = () => ({ status: 200, data: { ticket: detail({ messages: [] }) } });
-    renderAt();
-
-    expect(await screen.findByText("No messages.")).toBeInTheDocument();
   });
 
   test("says the ticket was not found on a 404", async () => {
