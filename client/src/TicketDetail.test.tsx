@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { comesBefore } from "./testUtils";
 import { Detail, TicketDetail } from "./TicketDetail";
 
 type Basics = ComponentProps<typeof TicketDetail>["ticket"];
@@ -56,9 +57,7 @@ describe("TicketDetail", () => {
     const ticketNumber = screen.getByText("#42");
     const customer = screen.getByText("Customer");
     expect(ticketNumber.closest("dl")).toBe(customer.closest("dl"));
-    expect(
-      ticketNumber.compareDocumentPosition(customer) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(comesBefore(ticketNumber, customer)).toBe(true);
   });
 
   test("shows only the address for a customer without a name", () => {

@@ -13,6 +13,7 @@ import {
   type UpdateTicketInput,
 } from "core";
 import { renderWithQuery } from "./testRender";
+import { comesBefore } from "./testUtils";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { TicketDetailPage } from "./TicketDetailPage";
 
@@ -143,9 +144,7 @@ describe("TicketDetailPage", () => {
 
     const messagesHeading = await screen.findByRole("heading", { name: "Messages" });
     for (const field of [await statusSelect(), await categorySelect(), await assigneeSelect()]) {
-      expect(
-        field.compareDocumentPosition(messagesHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+      expect(comesBefore(field, messagesHeading)).toBe(true);
     }
   });
 
@@ -456,24 +455,16 @@ describe("TicketDetailPage replies", () => {
   const sendButton = () => screen.findByRole("button", { name: "Send reply" });
   const postCalls = () => httpCalls().filter((call) => call.method === "post");
 
-  test("shows the replies below the messages, oldest first, by author", async () => {
+  // How a reply reads is ReplyThread's: see ReplyThread.test.tsx.
+  test("puts the replies after the messages and before the reply box", async () => {
     respond = () => ({ status: 200, data: { ticket: detail({ replies: [OLDER, NEWER] }) } });
     renderAt();
 
-    expect(await screen.findByRole("list", { name: "Messages" })).toBeInTheDocument();
-    const replies = within(await repliesList()).getAllByRole("listitem");
-    expect(replies).toHaveLength(2);
-    expect(replies[0]).toHaveTextContent("Alex Admin");
-    expect(replies[0]).toHaveTextContent("Try resetting your password.");
-    expect(replies[1]).toHaveTextContent("Sam Agent");
-    expect(replies[1]).toHaveTextContent("Any luck?");
-  });
-
-  test("says when there are no replies yet", async () => {
-    renderAt();
-
-    expect(await screen.findByText("No replies yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "Replies" })).not.toBeInTheDocument();
+    const messages = await screen.findByRole("list", { name: "Messages" });
+    const replies = await repliesList();
+    expect(comesBefore(messages, replies)).toBe(true);
+    expect(comesBefore(replies, await replyBox())).toBe(true);
+    expect(within(replies).getAllByRole("listitem")).toHaveLength(2);
   });
 
   test("refuses a blank reply without asking the server", async () => {

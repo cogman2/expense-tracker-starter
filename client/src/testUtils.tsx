@@ -104,3 +104,17 @@ export function setInput(
   setter?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+/**
+ * Whether `a` comes before `b` in document order. happy-dom's
+ * compareDocumentPosition gets this wrong for some nestings (an <ol> before a
+ * <textarea> inside a later <form> reads as following it), so this compares
+ * positions in a flat walk of the document instead.
+ */
+export function comesBefore(a: Element, b: Element): boolean {
+  const all = [...a.ownerDocument.querySelectorAll("*")];
+  const ai = all.indexOf(a);
+  const bi = all.indexOf(b);
+  if (ai < 0 || bi < 0) throw new Error("comesBefore: both elements must be in the document");
+  return ai < bi;
+}

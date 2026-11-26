@@ -28,7 +28,8 @@ import {
   updateTicket,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import { Detail, TicketDetail, formatDateTime } from "./TicketDetail";
+import { ReplyThread } from "./ReplyThread";
+import { Detail, TicketDetail } from "./TicketDetail";
 
 /**
  * What the list hands its subject links (client/src/TicketsPage.tsx): the list's
@@ -47,20 +48,6 @@ function BackLink() {
     >
       ← Back to tickets
     </Link>
-  );
-}
-
-function Reply({ reply }: { reply: TicketReply }) {
-  return (
-    <li className="rounded-md border border-gray-200 bg-gray-50 p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-medium">{reply.author.name}</span>
-        <time dateTime={reply.createdAt} className="text-gray-500">
-          {formatDateTime(reply.createdAt)}
-        </time>
-      </div>
-      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{reply.body}</p>
-    </li>
   );
 }
 
@@ -300,7 +287,6 @@ function AssigneeDetail({ ticket }: { ticket: TicketDetailData }) {
 }
 
 function TicketView({ ticket }: { ticket: TicketDetailData }) {
-  const repliesHeadingId = useId();
   return (
     <>
       <TicketDetail ticket={ticket}>
@@ -310,18 +296,7 @@ function TicketView({ ticket }: { ticket: TicketDetailData }) {
         <AssigneeDetail ticket={ticket} />
       </TicketDetail>
 
-      <h2 id={repliesHeadingId} className="mt-8 text-lg font-semibold">
-        Replies
-      </h2>
-      {ticket.replies.length === 0 ? (
-        <p className="mt-3 text-sm text-gray-500">No replies yet.</p>
-      ) : (
-        <ol aria-labelledby={repliesHeadingId} className="mt-3 space-y-4">
-          {ticket.replies.map((reply) => (
-            <Reply key={reply.id} reply={reply} />
-          ))}
-        </ol>
-      )}
+      <ReplyThread replies={ticket.replies} />
       <ReplyForm ticketId={ticket.id} />
     </>
   );

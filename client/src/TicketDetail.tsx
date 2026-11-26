@@ -1,8 +1,6 @@
 import { useId, type ReactNode } from "react";
 import type { TicketDetail as TicketDetailData, TicketMessage } from "core";
-
-export const formatDate = (iso: string) => new Date(iso).toLocaleDateString();
-export const formatDateTime = (iso: string) => new Date(iso).toLocaleString();
+import { formatDate, formatDateTime } from "@/lib/format";
 
 /** One labelled value in a ticket's `<dl>`. */
 export function Detail({ label, children }: { label: string; children: ReactNode }) {
