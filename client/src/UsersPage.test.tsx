@@ -198,9 +198,10 @@ const invalidatedTicketKeysOf = (client: QueryClient) =>
   ticketKeys.filter((key) => client.getQueryState(key)?.isInvalidated);
 
 describe("create user form", () => {
-  test("submits the form values and refreshes the list", async () => {
+  test("submits the form values and refreshes the list and the assignee picker", async () => {
     const user = userEvent.setup();
-    renderWithQuery(<UsersPage />);
+    const client = seededClient();
+    renderWithQuery(<UsersPage />, client);
     await screen.findByText("No users yet.");
     expect(getCalls()).toHaveLength(1);
 
@@ -217,19 +218,7 @@ describe("create user form", () => {
     expect(getCalls()).toHaveLength(2);
     const table = await findLoadedTable();
     expect(within(table).getAllByRole("row")).toHaveLength(3);
-  });
-
-  test("a create refreshes the assignee picker, but no ticket list or detail", async () => {
-    const user = userEvent.setup();
-    const client = seededClient();
-    renderWithQuery(<UsersPage />, client);
-    await screen.findByText("No users yet.");
-
-    await fillForm(user, validInput);
-    await submit(user);
-
-    await screen.findByText(`Created agent account for ${validInput.email}.`);
-    // A new user is on no ticket yet; the picker must start offering them.
+    // A new user is on no ticket yet: only the picker must start offering them.
     expect(invalidatedTicketKeysOf(client)).toEqual([queryKeys.tickets.assignees]);
   });
 
@@ -262,7 +251,8 @@ describe("create user form", () => {
     expect(screen.queryByText(/Could not create/)).not.toBeInTheDocument();
     // A failed create must not claim success or reload the list.
     expect(screen.queryByText(/Created agent account/)).not.toBeInTheDocument();
-    expect(getCalls()).toHaveLength(1);    expect(invalidatedTicketKeysOf(client)).toEqual([]);
+    expect(getCalls()).toHaveLength(1);
+    expect(invalidatedTicketKeysOf(client)).toEqual([]);
   });
 
   test("falls back to a generic message when the failure carries no error body", async () => {
@@ -323,7 +313,7 @@ describe("edit user row", () => {
     expect(patchCalls()).toHaveLength(0);
   });
 
-  test("saving PATCHes the row and refreshes the list", async () => {
+  test("saving PATCHes the row and refreshes the list and all ticket data", async () => {
     const user = await renderLoaded();
     await openEditor(user, "Ada Admin");
 
@@ -345,20 +335,10 @@ describe("edit user row", () => {
     // The list reloads in place, as creation does — the PATCH response carries
     // no createdAt, so the row cannot just be patched in.
     expect(getCalls()).toHaveLength(2);
+    // Tickets show users by name (assignee, reply author, picker).
+    expect(invalidatedTicketKeysOf(client)).toEqual(ticketKeys);
     // Editor closed.
     expect(missingField("Name")).not.toBeInTheDocument();
-  });
-
-  test("a save refreshes all ticket data, which shows users by name", async () => {
-    const user = await renderLoaded();
-    await openEditor(user, "Ada Admin");
-
-    await user.clear(field("Name"));
-    await user.type(field("Name"), "Ada Lovelace");
-    await user.click(screen.getByRole("button", { name: "Save Ada Admin" }));
-
-    await screen.findByText("Saved changes to ada@example.com.");
-    expect(invalidatedTicketKeysOf(client)).toEqual(ticketKeys);
   });
 
   test("cancelling restores the row and sends nothing", async () => {
@@ -488,7 +468,6 @@ describe("edit user row", () => {
 
 describe("delete user", () => {
   let client: QueryClient;
-  const invalidatedTicketKeys = () => invalidatedTicketKeysOf(client);
 
   async function renderLoaded() {
     onGet = () => ({ status: 200, data: { users: rows } });
@@ -537,7 +516,7 @@ describe("delete user", () => {
     expect(deleteCalls()).toHaveLength(0);
   });
 
-  test("confirming DELETEs the user, closes the dialog and refreshes the list", async () => {
+  test("confirming DELETEs the user, closes the dialog and refreshes the list and all ticket data", async () => {
     const user = await renderLoaded();
     const dialog = await openDialog(user);
 
@@ -552,17 +531,8 @@ describe("delete user", () => {
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
     expect(getCalls()).toHaveLength(2);
-  });
-
-  test("a delete also refreshes ticket data, since the user's tickets are unassigned", async () => {
-    const user = await renderLoaded();
-    expect(invalidatedTicketKeys()).toEqual([]);
-    const dialog = await openDialog(user);
-
-    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
-
-    await screen.findByText("Deleted gene@example.com.");
-    expect(invalidatedTicketKeys()).toEqual(ticketKeys);
+    // The server unassigns the deleted user's tickets.
+    expect(invalidatedTicketKeysOf(client)).toEqual(ticketKeys);
   });
 
   test("a rejected delete shows the server's message and keeps the dialog open", async () => {
@@ -581,6 +551,6 @@ describe("delete user", () => {
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(screen.queryByText(/^Deleted /)).not.toBeInTheDocument();
     // Nothing was deleted, so nothing was unassigned: ticket data stays fresh.
-    expect(invalidatedTicketKeys()).toEqual([]);
+    expect(invalidatedTicketKeysOf(client)).toEqual([]);
   });
 });
