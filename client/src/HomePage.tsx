@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { Role } from "core";
 import { signOut, useSession } from "./auth-client";
 import { getHealth } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
@@ -30,6 +31,12 @@ export function HomePage() {
           <Link to="/tickets" className="text-gray-700 hover:text-gray-900">
             Tickets
           </Link>
+          {/* Only for admins: /users is behind RequireAdmin, which checks the same role. */}
+          {session?.user.role === Role.admin && (
+            <Link to="/users" className="text-gray-700 hover:text-gray-900">
+              Users
+            </Link>
+          )}
         </div>
         <div className="flex items-center gap-4">
           <span>{session?.user.name}</span>

@@ -60,25 +60,55 @@ describe("HomePage server status", () => {
   });
 });
 
+/** HomePage with stub pages behind its links, so a click can be followed. */
+const renderWithRoutes = () =>
+  renderComponent(
+    <MemoryRouter initialEntries={["/"]}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/tickets" element={<p>tickets page</p>} />
+        <Route path="/users" element={<p>users page</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+const navLink = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll("nav a")].find((a) => a.textContent === name) as
+    | HTMLAnchorElement
+    | undefined;
+
 describe("HomePage navigation", () => {
+  test("an admin gets a Users link that navigates to /users", async () => {
+    setSession({ user: { role: Role.admin, name: "Admin" } });
+    respondWith(200, { status: "ok", service: "helpdesk-server", timestamp: "" });
+
+    const container = await renderWithRoutes();
+    const link = navLink(container, "Users");
+    expect(link).toBeDefined();
+    await act(async () => link!.click());
+
+    expect(container.textContent).toContain("users page");
+  });
+
+  test("an agent gets no Users link (the route would refuse them)", async () => {
+    setSession({ user: { role: Role.agent, name: "Agent" } });
+    respondWith(200, { status: "ok", service: "helpdesk-server", timestamp: "" });
+
+    const container = await renderWithRoutes();
+
+    expect(navLink(container, "Tickets")).toBeDefined();
+    expect(navLink(container, "Users")).toBeUndefined();
+  });
+
   test("the Tickets link navigates to /tickets", async () => {
     setSession({ user: { role: Role.agent, name: "Agent" } });
     respondWith(200, { status: "ok", service: "helpdesk-server", timestamp: "" });
 
     // A stub stands in for the real page: this checks the link's route, not
     // TicketsPage (covered by TicketsPage.test.tsx).
-    const container = await renderComponent(
-      <MemoryRouter initialEntries={["/"]}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/tickets" element={<p>tickets page</p>} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    const container = await renderWithRoutes();
 
-    const link = [...container.querySelectorAll("a")].find(
-      (a) => a.textContent === "Tickets",
-    );
+    const link = navLink(container, "Tickets");
     expect(link).toBeDefined();
     await act(async () => link!.click());
 
