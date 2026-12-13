@@ -17,6 +17,7 @@ const basics = (overrides: Partial<Basics> = {}): Basics => ({
       fromName: "Jane Doe",
       subject: "Can't log in",
       bodyText: "Hello,\nI can't log in.",
+      bodyHtml: null,
       receivedAt: "2026-10-01T12:00:00.000Z",
     },
     {
@@ -25,6 +26,7 @@ const basics = (overrides: Partial<Basics> = {}): Basics => ({
       fromName: null,
       subject: "Re: Can't log in",
       bodyText: "Still broken.",
+      bodyHtml: null,
       receivedAt: "2026-10-02T09:30:00.000Z",
     },
   ],
@@ -78,6 +80,44 @@ describe("TicketDetail", () => {
     expect(messages[1]).toHaveTextContent("jane@example.com");
     expect(messages[1]).not.toHaveTextContent("Jane Doe");
     expect(messages[1]).toHaveTextContent("Still broken.");
+  });
+
+  describe("an email with an HTML part", () => {
+    const withHtml = (bodyHtml: string | null) =>
+      basics({
+        messages: [
+          {
+            id: "m1",
+            fromEmail: "jane@example.com",
+            fromName: "Jane Doe",
+            subject: "Can't log in",
+            bodyText: "plain fallback",
+            bodyHtml,
+            receivedAt: "2026-10-01T12:00:00.000Z",
+          },
+        ],
+      });
+    const message = () =>
+      within(screen.getByRole("list", { name: "Messages" })).getByRole("listitem");
+
+    test("shows the formatted HTML instead of the plain text", () => {
+      render(<TicketDetail ticket={withHtml("<p>Hi <b>there</b></p>")} />);
+
+      expect(message().querySelector("b")).toHaveTextContent("there");
+      expect(message()).not.toHaveTextContent("plain fallback");
+    });
+
+    // What the sanitizer removes is pinned in lib/sanitize-html.test.ts (on
+    // jsdom: DOMPurify doesn't sanitize under happy-dom) and in the e2e spec;
+    // these only check the wiring.
+    test.each([
+      ["no HTML part", null],
+      ["an HTML part with nothing visible", "  \n "],
+    ])("falls back to the plain text for %s", (_name, bodyHtml) => {
+      render(<TicketDetail ticket={withHtml(bodyHtml)} />);
+
+      expect(message()).toHaveTextContent("plain fallback");
+    });
   });
 
   test("says when the ticket has no messages", () => {

@@ -60,6 +60,57 @@ test.describe("inbound email storage: stored data", () => {
     });
   });
 
+  test("the html body is stored sanitized: scripts, handlers and javascript: links removed", async () => {
+    const { result } = await send(
+      {
+        html:
+          '<p onclick="alert(1)">Hi <b>there</b></p><script>alert(2)</script>' +
+          '<img src="x" onerror="alert(3)"><a href="javascript:alert(4)">link</a>',
+      },
+      201,
+    );
+    const message = await db.message.findFirstOrThrow({ where: { ticketId: result.ticketId } });
+    expect(message.bodyHtml).toBe("<p>Hi <b>there</b></p><a>link</a>");
+  });
+
+  test("a nesting-bomb html body is dropped quickly and the server stays responsive", async () => {
+    // jsdom needs minutes for this unbounded; the isolated sanitizer gives up
+    // after its time limit, off the main thread, and stores the text only.
+    const health = async () => {
+      const started = Date.now();
+      const res = await fetch("http://localhost:3000/health");
+      expect(res.ok).toBe(true);
+      return Date.now() - started;
+    };
+    const ingest = send({ text: "bomb text", html: "<div>".repeat(150_000) }, 201);
+    // While the email is being sanitized, other requests are still answered promptly.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await health()).toBeLessThan(500);
+
+    const { result } = await ingest;
+    const message = await db.message.findFirstOrThrow({ where: { ticketId: result.ticketId } });
+    expect(message.bodyHtml).toBeNull();
+    expect(message.bodyText).toBe("bomb text");
+  });
+
+  test("an html body over the size cap is accepted, with the text kept and no html", async () => {
+    // ~2 MB: over MAX_EMAIL_HTML_LENGTH (1,000,000) yet under the webhook's 5 MB limit.
+    const { result } = await send({ text: "oversized text", html: "<p>x</p>".repeat(250_000) }, 201);
+    const message = await db.message.findFirstOrThrow({ where: { ticketId: result.ticketId } });
+    expect(message.bodyHtml).toBeNull();
+    expect(message.bodyText).toBe("oversized text");
+  });
+
+  test("a large legitimate html body (a newsletter) finishes within the time limit and is stored", async () => {
+    // ~500 KB of flat markup, half the size cap: must not be cut off by the
+    // sanitizer's time limit the way a nesting bomb is.
+    const { result } = await send({ text: "big text", html: "<p>x</p>".repeat(62_500) }, 201);
+    const message = await db.message.findFirstOrThrow({ where: { ticketId: result.ticketId } });
+    expect(message.bodyHtml).not.toBeNull();
+    expect(message.bodyHtml).toContain("<p>x</p>");
+    expect(message.bodyText).toBe("big text");
+  });
+
   test("an email without a subject is stored as '(no subject)' on ticket and message", async () => {
     const id = uid();
     const { result } = await send({ messageId: `nosubj-${id}@mail.test`, subject: undefined }, 201);

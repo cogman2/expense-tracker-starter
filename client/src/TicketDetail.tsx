@@ -1,6 +1,7 @@
-import { useId, type ReactNode } from "react";
+import { useId, useMemo, type ReactNode } from "react";
 import type { TicketDetail as TicketDetailData, TicketMessage } from "core";
 import { formatDate, formatDateTime } from "@/lib/format";
+import { sanitizeEmailHtml } from "@/lib/sanitize-html";
 
 /** One labelled value in a ticket's `<dl>`. */
 export function Detail({ label, children }: { label: string; children: ReactNode }) {
@@ -13,6 +14,10 @@ export function Detail({ label, children }: { label: string; children: ReactNode
 }
 
 function Message({ message }: { message: TicketMessage }) {
+  const html = useMemo(
+    () => (message.bodyHtml ? sanitizeEmailHtml(message.bodyHtml) : null),
+    [message.bodyHtml],
+  );
   return (
     <li className="rounded-md border border-gray-200 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
@@ -23,9 +28,20 @@ function Message({ message }: { message: TicketMessage }) {
           {formatDateTime(message.receivedAt)}
         </time>
       </div>
-      {/* Plain text only: the server never sends the HTML body, and
-          whitespace-pre-wrap keeps the email's own line breaks. */}
-      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{message.bodyText}</p>
+      {html ? (
+        // The only raw-HTML sink in the app: `html` has just been through
+        // DOMPurify (lib/sanitize-html.ts), never use message.bodyHtml directly.
+        // contain:paint + overflow-hidden keep anything in it from drawing
+        // outside this box, even position:fixed, should a style slip through.
+        <div
+          className="mt-3 overflow-hidden text-sm break-words [contain:paint] [&_a]:text-blue-600 [&_a]:underline"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      ) : (
+        // No HTML part (or nothing safe in it): the plain text, where
+        // whitespace-pre-wrap keeps the email's own line breaks.
+        <p className="mt-3 text-sm break-words whitespace-pre-wrap">{message.bodyText}</p>
+      )}
     </li>
   );
 }

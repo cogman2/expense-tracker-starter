@@ -6,3 +6,4 @@ export * from "./constants/tickets";
 export * from "./filters/tickets";
 export * from "./schemas/tickets";
 export * from "./responses/tickets";
+export * from "./html";

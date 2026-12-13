@@ -36,13 +36,18 @@ export interface TicketPage {
   filters: TicketFilterValues;
 }
 
-/** One email in a ticket's thread. Plain text only — the server never sends HTML bodies. */
+/**
+ * One email in a ticket's thread. `bodyHtml` is sanitized on ingest, but it is
+ * still untrusted: render it only through the client's sanitizer, never raw.
+ */
 export interface TicketMessage {
   id: string;
   fromEmail: string;
   fromName: string | null;
   subject: string;
   bodyText: string;
+  /** The email's HTML part, sanitized on ingest; null if it had none or nothing safe was left. */
+  bodyHtml: string | null;
   receivedAt: string;
 }
 

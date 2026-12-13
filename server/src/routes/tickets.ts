@@ -51,16 +51,17 @@ const REPLY_SELECT = {
   author: ASSIGNEE_SELECT,
 } as const;
 
-// An email as the thread shows it: bodyText only. bodyHtml is untrusted inbound
-// markup the client must never render, so it stays out of the payload, as do the
-// threading headers (messageId, inReplyTo, references), which only the webhook
-// needs.
+// An email as the thread shows it. bodyHtml was DOMPurify-cleaned on ingest
+// (sanitize-html.ts) and the client cleans it again before rendering. The
+// threading headers (messageId, inReplyTo, references) stay out: only the
+// webhook needs them.
 const MESSAGE_SELECT = {
   id: true,
   fromEmail: true,
   fromName: true,
   subject: true,
   bodyText: true,
+  bodyHtml: true,
   receivedAt: true,
 } as const;
 

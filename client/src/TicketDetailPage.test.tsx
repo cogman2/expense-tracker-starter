@@ -35,6 +35,7 @@ const detail = (overrides: Partial<TicketDetail> = {}): TicketDetail => ({
       fromName: "Jane Doe",
       subject: "Can't log in",
       bodyText: "Hello,\nI can't log in.",
+      bodyHtml: null,
       receivedAt: "2026-10-01T12:00:00.000Z",
     },
     {
@@ -43,6 +44,7 @@ const detail = (overrides: Partial<TicketDetail> = {}): TicketDetail => ({
       fromName: null,
       subject: "Re: Can't log in",
       bodyText: "Still broken.",
+      bodyHtml: null,
       receivedAt: "2026-10-02T09:30:00.000Z",
     },
   ],

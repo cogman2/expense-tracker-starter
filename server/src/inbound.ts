@@ -5,12 +5,17 @@ import { TicketStatus, type InboundEmailInput } from "core";
 import { prisma } from "./db";
 import { Prisma } from "./generated/prisma/client";
 import { parseTicketToken } from "./inbound-rules";
+import { sanitizeEmailHtmlIsolated } from "./sanitize-html-isolated";
 
 export type IngestOutcome = "created" | "appended" | "duplicate";
 
 export async function ingestEmail(
   email: InboundEmailInput,
 ): Promise<{ ticketId: number; outcome: IngestOutcome }> {
+  // Before the transaction: sanitizing may take up to its time limit, and that
+  // wait must not hold a transaction open. Never throws; a hostile or oversized
+  // HTML part is dropped and the email is stored with its plain text.
+  const bodyHtml = email.html ? await sanitizeEmailHtmlIsolated(email.html) : null;
   try {
     return await prisma.$transaction(async (tx) => {
       // A redelivery (providers retry on timeouts) is answered, not stored again.
@@ -43,7 +48,8 @@ export async function ingestEmail(
         fromName: email.from.name ?? null,
         subject: email.subject,
         bodyText: email.text,
-        bodyHtml: email.html ?? null,
+        // Stored already cleaned: the raw markup never reaches the database.
+        bodyHtml,
       };
 
       if (ticket) {
