@@ -429,24 +429,38 @@ export function UsersPage() {
   const createUserMutation = useMutation({
     mutationFn: (values: CreateUserInput) => createUser(values),
     // Refresh the list in place rather than refetching by hand. Invalidating
-    // the broad `users.all` key also covers the filtered lists to come.
+    // the broad `users.all` key also covers the filtered lists to come. The new
+    // user is on no ticket yet; only the assignee picker must start offering them.
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tickets.assignees }),
+      ]),
   });
 
   const updateUserMutation = useMutation({
     mutationFn: ({ id, values }: { id: string; values: UpdateUserInput }) =>
       updateUser(id, values),
-    // Same invalidation as creation: the PATCH response omits createdAt, so the
-    // list is refetched rather than patched row by row.
+    // The PATCH response omits createdAt, so the list is refetched rather than
+    // patched row by row. Tickets show users by name (assignee, reply author,
+    // the assignee picker), so a rename makes all ticket data stale too.
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tickets.all }),
+      ]),
   });
 
   const deleteUserMutation = useMutation({
     mutationFn: (id: string) => deleteUser(id),
+    // The server unassigns the deleted user's tickets in the same transaction,
+    // so cached ticket lists, details and the assignee picker are stale too.
+    // tickets.all is their common prefix.
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.users.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.tickets.all }),
+      ]),
   });
 
   // Throws on failure so the dialog can show the server's message and stay open.
