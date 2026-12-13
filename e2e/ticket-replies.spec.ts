@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { SERVER_URL, adminCookie, agentCookie, postReply, signInCookie } from "./api-helpers";
-import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
+import { ADMIN, AGENT, login, loginAndWaitForHome } from "./auth-helpers";
 import { Role, type CreateReplyResponse, type TicketDetailResponse, type TicketReply } from "core";
 import { db } from "./db";
 import { createTicket, uid } from "./inbound-helpers";
@@ -174,5 +174,73 @@ test.describe("replying from the ticket page", () => {
     // Re-assert after the alert: a late session refetch would redirect away.
     await expect(page).toHaveURL(`/tickets/${ticketId}`);
     await expect(box).toHaveValue(text);
+  });
+
+  test.describe("an unsent draft", () => {
+    test.afterAll(async () => {
+      await db.$disconnect();
+    });
+
+    async function createThrowawayAgent() {
+      const admin = await adminCookie();
+      const email = `${Role.agent}-${uid()}@example.com`;
+      const created = await fetch(`${SERVER_URL}/api/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: admin },
+        body: JSON.stringify({ name: "Drafting Agent", email, password: AGENT.password, role: Role.agent }),
+      });
+      expect(created.status).toBe(201);
+      const { user } = (await created.json()) as { user: { id: string } };
+      return { email, userId: user.id };
+    }
+
+    test("a draft survives signing out in another tab and signing back in", async ({ page, context }) => {
+      const { email } = await createThrowawayAgent();
+      const { ticketId } = await createTicket();
+      const text = `Draft across tabs ${ticketId}`;
+
+      await loginAndWaitForHome(page, email, AGENT.password);
+      await page.goto(`/tickets/${ticketId}`);
+      await page.getByRole("textbox", { name: "Reply" }).fill(text);
+
+      const other = await context.newPage();
+      await other.goto("/");
+      await other.getByRole("button", { name: "Sign out" }).click();
+      await expect(other).toHaveURL(/\/login$/);
+      await expect(page).toHaveURL(/\/login$/);
+
+      await login(page, email, AGENT.password);
+      await expect(page).toHaveURL("/");
+      await page.goto(`/tickets/${ticketId}`);
+      const box = page.getByRole("textbox", { name: "Reply" });
+      await expect(box).toHaveValue(text);
+
+      await page.getByRole("button", { name: "Send reply" }).click();
+      await expect(page.getByRole("list", { name: "Replies" }).getByText(text)).toBeVisible();
+      await expect(box).toHaveValue("");
+
+      await page.reload();
+      await expect(page.getByRole("list", { name: "Replies" }).getByText(text)).toBeVisible();
+      await expect(page.getByRole("textbox", { name: "Reply" })).toHaveValue("");
+    });
+
+    test("a draft survives the session ending, a reload and signing back in", async ({ page }) => {
+      const { email, userId } = await createThrowawayAgent();
+      const { ticketId } = await createTicket();
+      const text = `Draft across expiry ${ticketId}`;
+
+      await loginAndWaitForHome(page, email, AGENT.password);
+      await page.goto(`/tickets/${ticketId}`);
+      await page.getByRole("textbox", { name: "Reply" }).fill(text);
+
+      await db.session.deleteMany({ where: { userId } });
+      await page.reload();
+      await expect(page).toHaveURL(/\/login$/);
+
+      await login(page, email, AGENT.password);
+      await expect(page).toHaveURL("/");
+      await page.goto(`/tickets/${ticketId}`);
+      await expect(page.getByRole("textbox", { name: "Reply" })).toHaveValue(text);
+    });
   });
 });

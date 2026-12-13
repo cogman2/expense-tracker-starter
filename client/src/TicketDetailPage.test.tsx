@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import {
   REPLY_MAX_LENGTH,
+  Role,
   TicketCategory,
   TicketStatus,
   type CreateReplyInput,
@@ -13,10 +14,14 @@ import {
   type UpdateTicketInput,
 } from "core";
 import { renderWithQuery } from "./testRender";
-import { comesBefore } from "./testUtils";
+import { authClientMock, comesBefore, setSession } from "./testUtils";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
-import { TicketDetailPage } from "./TicketDetailPage";
 import { SESSION_EXPIRED_MESSAGE } from "./lib/api";
+import { loadDraft, replyDraftKey } from "./lib/drafts";
+
+// The reply form reads the signed-in user (its draft is kept per user).
+mock.module("./auth-client", authClientMock);
+const { TicketDetailPage } = await import("./TicketDetailPage");
 
 // Runs against the real lib/api module; only the network is faked, so these
 // specs also cover getTicket's URL.
@@ -93,6 +98,7 @@ function saved(body: UpdateTicketInput, ticket: TicketDetail = detail()): FakeRe
 }
 
 beforeEach(() => {
+  setSession({ user: { id: SAM.id, role: Role.agent, name: SAM.name } });
   respond = () => ({ status: 200, data: { ticket: detail() } });
   respondAssignees = () => ({ status: 200, data: { assignees: [ALEX, SAM] } });
   respondUpdate = (body) => saved(body);
@@ -118,6 +124,7 @@ const categorySelect = () => screen.findByRole("combobox", { name: "Category" })
 afterEach(() => {
   cleanup();
   restoreHttp();
+  sessionStorage.clear();
 });
 
 function renderAt(url = "/tickets/42") {
@@ -666,5 +673,63 @@ describe("TicketDetailPage replies", () => {
 
     await waitFor(async () => expect(await replyBox()).toHaveValue(""));
     expect(within(await repliesList()).getAllByRole("listitem")).toHaveLength(1);
+  });
+});
+
+describe("reply drafts", () => {
+  const replyBox = () => screen.findByRole("textbox", { name: "Reply" });
+  const sendButton = () => screen.findByRole("button", { name: "Send reply" });
+  const samsDraft = replyDraftKey(SAM.id, 42);
+
+  test("what is typed is kept, and a fresh page for the same ticket shows it again", async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await user.type(await replyBox(), "Half an answer");
+    expect(loadDraft(samsDraft)).toBe("Half an answer");
+
+    // Gone and back, as after a trip to /login.
+    cleanup();
+    renderAt();
+    expect(await replyBox()).toHaveValue("Half an answer");
+  });
+
+  test("a sent reply clears the box and the stored draft", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem(samsDraft, "Restored answer");
+    renderAt();
+    expect(await replyBox()).toHaveValue("Restored answer");
+
+    await user.click(await sendButton());
+
+    await waitFor(async () => expect(await replyBox()).toHaveValue(""));
+    expect(loadDraft(samsDraft)).toBe("");
+  });
+
+  test("a failed send keeps the box and the stored draft", async () => {
+    const user = userEvent.setup();
+    respondReply = () => ({ status: 401, data: { error: "unauthorized" } });
+    renderAt();
+    await user.type(await replyBox(), "Still mine");
+    await user.click(await sendButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(SESSION_EXPIRED_MESSAGE);
+    expect(await replyBox()).toHaveValue("Still mine");
+    expect(loadDraft(samsDraft)).toBe("Still mine");
+  });
+
+  test("another user signed in on this tab does not see it", async () => {
+    sessionStorage.setItem(samsDraft, "Sam's private answer");
+    setSession({ user: { id: ALEX.id, role: Role.admin, name: ALEX.name } });
+    renderAt();
+
+    expect(await replyBox()).toHaveValue("");
+  });
+
+  test("another ticket does not see it", async () => {
+    sessionStorage.setItem(samsDraft, "For ticket 42");
+    respond = () => ({ status: 200, data: { ticket: detail({ id: 43 }) } });
+    renderAt("/tickets/43");
+
+    expect(await replyBox()).toHaveValue("");
   });
 });

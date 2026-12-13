@@ -8,7 +8,7 @@ import type { UserRole } from "core";
 
 const mounted: { container: HTMLDivElement; root: Root }[] = [];
 
-type Session = { user: { role: UserRole; name: string } } | null;
+type Session = { user: { id?: string; role: UserRole; name: string } } | null;
 
 let session: Session = null;
 let sessionPending = false;

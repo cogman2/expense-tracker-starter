@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type ChangeEvent } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -28,6 +28,8 @@ import {
   updateTicket,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { clearDraft, loadDraft, replyDraftKey, saveDraft } from "@/lib/drafts";
+import { useSession } from "./auth-client";
 import { ReplyThread } from "./ReplyThread";
 import { Detail, TicketDetail } from "./TicketDetail";
 
@@ -64,6 +66,12 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
   const queryClient = useQueryClient();
   const textareaId = useId();
   const errorId = useId();
+  // The unsent text is kept per user and ticket (lib/drafts.ts), so being sent
+  // to /login — the session expired, or a sign-out in another tab — does not
+  // lose it: reopening the ticket after signing in brings it back.
+  const { data: session } = useSession();
+  const userId = session?.user.id;
+  const draftKey = userId ? replyDraftKey(userId, ticketId) : null;
   const {
     register,
     handleSubmit,
@@ -72,7 +80,7 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
     formState: { errors, isSubmitting },
   } = useForm<CreateReplyInput>({
     resolver: zodResolver(createReplySchema),
-    defaultValues: { body: "" },
+    defaultValues: { body: draftKey ? loadDraft(draftKey) : "" },
   });
   // isSubmitting disables the button only once React re-renders; two submits in
   // the same tick would both get past it and post the reply twice. A ref is set
@@ -97,7 +105,11 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
         : old,
     );
     void queryClient.invalidateQueries({ queryKey: queryKeys.tickets.detail(ticketId) });
-    reset();
+    // Explicitly empty: a bare reset() returns to defaultValues, which may be the
+    // restored draft, and would put the just-sent text back in the box.
+    reset({ body: "" });
+    // Sent, so nothing to restore. A failed send returned above: its draft stays.
+    if (draftKey) clearDraft(draftKey);
   });
 
   const error = errors.body?.message ?? errors.root?.message;
@@ -113,7 +125,11 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
         aria-describedby={error ? errorId : undefined}
         className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm read-only:opacity-60"
         readOnly={isSubmitting}
-        {...register("body")}
+        {...register("body", {
+          onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+            if (draftKey) saveDraft(draftKey, event.target.value);
+          },
+        })}
       />
       {error && (
         <p id={errorId} role="alert" className="mt-1 text-sm text-red-600">
