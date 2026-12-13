@@ -31,17 +31,25 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-// When the server refuses a request on auth grounds — 401, no (valid) session;
+// When the server refuses a read on auth grounds — 401, no (valid) session;
 // 403, not allowed — the session the browser holds may be stale: the user was
 // signed out, or an admin demoted them, while this tab stayed open. Listeners
 // re-check it (main.tsx refetches the Better Auth session), so the route guards
 // see the real user and send them to /login or / instead of leaving them on a
-// page that can only fail. Registered from outside, not imported, so this
-// module stays free of the auth client: component tests replace that module.
+// page that can only fail.
+//
+// Reads only (GET). A refused write is a form the user just submitted:
+// redirecting would throw away what they typed (a reply, say). They stay put
+// with their input and apiErrorMessage's explanation; the next read, or the
+// tab regaining focus (Better Auth refetches the session then), corrects the
+// guards.
+//
+// Registered from outside, not imported, so this module stays free of the
+// auth client: component tests replace that module.
 type AuthRejectedListener = () => void;
 const authRejectedListeners = new Set<AuthRejectedListener>();
 
-/** Calls `listener` whenever the server answers 401 or 403. Returns an unsubscribe. */
+/** Calls `listener` whenever the server answers a GET with 401 or 403. Returns an unsubscribe. */
 export function onAuthRejected(listener: AuthRejectedListener): () => void {
   authRejectedListeners.add(listener);
   return () => {
@@ -51,7 +59,8 @@ export function onAuthRejected(listener: AuthRejectedListener): () => void {
 
 api.interceptors.response.use(undefined, (err: unknown) => {
   const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-  if (status === 401 || status === 403) {
+  const isRead = axios.isAxiosError(err) && err.config?.method?.toLowerCase() === "get";
+  if (isRead && (status === 401 || status === 403)) {
     for (const listener of authRejectedListeners) listener();
   }
   // The caller still gets the original error, server message and all.
@@ -184,14 +193,27 @@ export async function createReply(
   return data.reply;
 }
 
+/** Shown for a 401: the session ended while the form was open. */
+export const SESSION_EXPIRED_MESSAGE =
+  "Your session has expired. Copy anything you typed, then sign in again and retry.";
+/** Shown for a 403: the user's role no longer allows this. */
+export const FORBIDDEN_MESSAGE =
+  "You no longer have permission to do this. Your access may have changed.";
+
 // Surfaces the server's `{ error }` message from a failed response, falling back
 // to `fallback` for cancellations, network errors, or any response without one.
+// 401 and 403 get client wording instead: the server only ever says
+// "unauthorized" / "forbidden" there, which tells the user nothing about what
+// happened or what to do — and a write refused this way keeps them on the form
+// (see the interceptor above), so the message is all they get.
 export function apiErrorMessage(err: unknown, fallback: string): string {
   // A cancellation is not a server error — it carries no message worth showing.
   if (axios.isCancel(err)) {
     return fallback;
   }
   if (axios.isAxiosError(err)) {
+    if (err.response?.status === 401) return SESSION_EXPIRED_MESSAGE;
+    if (err.response?.status === 403) return FORBIDDEN_MESSAGE;
     const data = err.response?.data as { error?: string } | undefined;
     if (typeof data?.error === "string") {
       return data.error;

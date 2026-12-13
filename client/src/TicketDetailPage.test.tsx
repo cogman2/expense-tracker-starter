@@ -16,6 +16,7 @@ import { renderWithQuery } from "./testRender";
 import { comesBefore } from "./testUtils";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { TicketDetailPage } from "./TicketDetailPage";
+import { SESSION_EXPIRED_MESSAGE } from "./lib/api";
 
 // Runs against the real lib/api module; only the network is faked, so these
 // specs also cover getTicket's URL.
@@ -594,6 +595,18 @@ describe("TicketDetailPage replies", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not send the reply."),
     );
     expect(await replyBox()).toHaveValue("Hello?");
+  });
+
+  test("a send refused because the session ended says so and keeps the text", async () => {
+    const user = userEvent.setup();
+    respondReply = () => ({ status: 401, data: { error: "unauthorized" } });
+    renderAt();
+
+    await user.type(await replyBox(), "A long, careful answer.");
+    await user.click(await sendButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(SESSION_EXPIRED_MESSAGE);
+    expect(await replyBox()).toHaveValue("A long, careful answer.");
   });
 
   test("a successful retry clears the error from the failed send", async () => {

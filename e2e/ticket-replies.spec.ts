@@ -3,7 +3,12 @@ import { SERVER_URL, adminCookie, agentCookie, postReply, signInCookie } from ".
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { Role, type CreateReplyResponse, type TicketDetailResponse, type TicketReply } from "core";
 import { db } from "./db";
-import { createTicket } from "./inbound-helpers";
+import { createTicket, uid } from "./inbound-helpers";
+
+// Duplicates SESSION_EXPIRED_MESSAGE from client/src/lib/api.ts (importing the
+// client module would drag its browser deps into the e2e type-check).
+const SESSION_EXPIRED_MESSAGE =
+  "Your session has expired. Copy anything you typed, then sign in again and retry.";
 
 // POST /api/tickets/:id/replies against the real stack. Rendering, client
 // validation and the schema's full rule matrix live in
@@ -135,5 +140,39 @@ test.describe("replying from the ticket page", () => {
     await page.reload();
     await expect(replies.getByText(text)).toBeVisible();
     await expect(replies.getByText(AGENT.name, { exact: true })).toBeVisible();
+  });
+
+  test("a reply sent after the session ended stays in the box, with the session message, on the ticket", async ({ page }) => {
+    const admin = await adminCookie();
+    const email = `${Role.agent}-${uid()}@example.com`;
+    const created = await fetch(`${SERVER_URL}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: admin },
+      body: JSON.stringify({ name: "Expiring Agent", email, password: AGENT.password, role: Role.agent }),
+    });
+    expect(created.status).toBe(201);
+    const { user } = (await created.json()) as { user: { id: string } };
+    const { ticketId } = await createTicket();
+    const text = `Unsent reply ${ticketId}`;
+
+    await loginAndWaitForHome(page, email, AGENT.password);
+    await page.goto(`/tickets/${ticketId}`);
+    const box = page.getByRole("textbox", { name: "Reply" });
+    await box.fill(text);
+
+    // End the session behind the user's back (soft-delete revokes sessions).
+    const del = await fetch(`${SERVER_URL}/api/users/${user.id}`, {
+      method: "DELETE",
+      headers: { Cookie: admin },
+    });
+    expect(del.status).toBe(204);
+
+    await page.getByRole("button", { name: "Send reply" }).click();
+
+    const alert = page.getByRole("alert").filter({ hasText: SESSION_EXPIRED_MESSAGE });
+    await expect(alert).toBeVisible();
+    // Re-assert after the alert: a late session refetch would redirect away.
+    await expect(page).toHaveURL(`/tickets/${ticketId}`);
+    await expect(box).toHaveValue(text);
   });
 });

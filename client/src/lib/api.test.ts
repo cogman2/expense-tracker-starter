@@ -10,6 +10,10 @@ import {
 import {
   apiErrorMessage,
   createUser,
+  deleteUser,
+  FORBIDDEN_MESSAGE,
+  SESSION_EXPIRED_MESSAGE,
+  updateUser,
   getHealth,
   getUsers,
   onAuthRejected,
@@ -237,6 +241,24 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(caught, "fallback")).toBe("fallback");
   });
 
+  // The server only says "unauthorized" / "forbidden" for these; the user gets
+  // an explanation and what to do instead, whatever the body says.
+  test.each([
+    [401, { error: "unauthorized" }, SESSION_EXPIRED_MESSAGE],
+    [401, undefined, SESSION_EXPIRED_MESSAGE],
+    [403, { error: "forbidden" }, FORBIDDEN_MESSAGE],
+    [403, undefined, FORBIDDEN_MESSAGE],
+  ])("explains a %i in client wording", async (status, body, message) => {
+    respondWith(status, body);
+    const err = await createUser({
+      name: "A",
+      email: "a@example.com",
+      password: "password123",
+      role: Role.agent,
+    }).catch((e: unknown) => e);
+    expect(apiErrorMessage(err, "fallback")).toBe(message);
+  });
+
   test("falls back for a non-axios error", () => {
     expect(apiErrorMessage(new Error("boom"), "fallback")).toBe("fallback");
   });
@@ -287,14 +309,34 @@ describe("onAuthRejected", () => {
     }
   });
 
-  test("the caller still gets the original error and the server's message", async () => {
+  // A refused write is a form the user just submitted: no redirect, so the
+  // input stays (see the interceptor's comment in api.ts).
+  test.each([401, 403])("leaves it alone when a write is refused with %i", async (status) => {
     const l = listen();
-    respondWith(403, { error: "admin only" });
+    respondWith(status, { error: "nope" });
+    try {
+      await expect(
+        createUser({ name: "A", email: "a@example.com", password: "password123", role: Role.agent }),
+      ).rejects.toThrow();
+      await expect(
+        updateUser("u1", { name: "A", email: "a@example.com", role: Role.agent }),
+      ).rejects.toThrow();
+      await expect(deleteUser("u1")).rejects.toThrow();
+      expect(httpCalls().map((c) => c.method)).toEqual(["post", "patch", "delete"]);
+      expect(l.calls()).toBe(0);
+    } finally {
+      l.stop();
+    }
+  });
+
+  test("the caller still gets the original error, server body included", async () => {
+    const l = listen();
+    respondWith(403, { error: "forbidden" });
     try {
       const err = await getUsers().catch((e: unknown) => e);
       expect(err).toBeInstanceOf(AxiosError);
       expect((err as AxiosError).response?.status).toBe(403);
-      expect(apiErrorMessage(err, "fallback")).toBe("admin only");
+      expect((err as AxiosError).response?.data).toEqual({ error: "forbidden" });
     } finally {
       l.stop();
     }
