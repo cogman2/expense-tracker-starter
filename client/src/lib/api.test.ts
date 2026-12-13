@@ -12,6 +12,7 @@ import {
   createUser,
   getHealth,
   getUsers,
+  onAuthRejected,
   type UserRow,
 } from "./api";
 
@@ -238,5 +239,72 @@ describe("apiErrorMessage", () => {
 
   test("falls back for a non-axios error", () => {
     expect(apiErrorMessage(new Error("boom"), "fallback")).toBe("fallback");
+  });
+});
+
+describe("onAuthRejected", () => {
+  // Each test registers its own listener and removes it, so none leak.
+  function listen() {
+    let calls = 0;
+    const stop = onAuthRejected(() => calls++);
+    return { calls: () => calls, stop };
+  }
+
+  test.each([401, 403])("runs the listener when the server answers %i", async (status) => {
+    const l = listen();
+    respondWith(status, { error: "forbidden" });
+    try {
+      await expect(getUsers()).rejects.toThrow();
+      expect(l.calls()).toBe(1);
+    } finally {
+      l.stop();
+    }
+  });
+
+  test.each([400, 404, 409, 500])("leaves it alone for a %i", async (status) => {
+    const l = listen();
+    respondWith(status, { error: "nope" });
+    try {
+      await expect(getUsers()).rejects.toThrow();
+      expect(l.calls()).toBe(0);
+    } finally {
+      l.stop();
+    }
+  });
+
+  test("leaves it alone for a success and for a network failure", async () => {
+    const l = listen();
+    try {
+      respondWith(200, { users: [] });
+      await getUsers();
+      fakeHttp(() => {
+        throw new AxiosError("Network Error", AxiosError.ERR_NETWORK);
+      });
+      await expect(getUsers()).rejects.toThrow("Network Error");
+      expect(l.calls()).toBe(0);
+    } finally {
+      l.stop();
+    }
+  });
+
+  test("the caller still gets the original error and the server's message", async () => {
+    const l = listen();
+    respondWith(403, { error: "admin only" });
+    try {
+      const err = await getUsers().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AxiosError);
+      expect((err as AxiosError).response?.status).toBe(403);
+      expect(apiErrorMessage(err, "fallback")).toBe("admin only");
+    } finally {
+      l.stop();
+    }
+  });
+
+  test("unsubscribing stops the calls; with no listener a 403 still just rejects", async () => {
+    const l = listen();
+    l.stop();
+    respondWith(403, { error: "forbidden" });
+    await expect(getUsers()).rejects.toThrow();
+    expect(l.calls()).toBe(0);
   });
 });
