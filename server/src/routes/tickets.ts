@@ -10,6 +10,7 @@ import {
   updateTicketSchema,
   type AssigneesResponse,
   type CreateReplyResponse,
+  type PolishReplyResponse,
   type TicketDetailResponse,
   type TicketPage,
   type TicketUpdateResponse,
@@ -23,6 +24,8 @@ import { parseBody, parseOrThrow } from "../schemas";
 import { activeFilters, ticketWhere } from "../ticket-filters";
 import { ticketOrderBy } from "../ticket-sort";
 import { sendJson } from "../send-json";
+import { polishReply } from "../polish-reply";
+import { polishRateLimiter } from "../rate-limit";
 
 export const ticketsRouter = express.Router();
 
@@ -83,11 +86,17 @@ const TICKET_UPDATE_SELECT = {
   assignee: ASSIGNEE_SELECT,
 } as const;
 
-/** The ticket's id, or a 404 when no ticket has it. For routes that write to one. */
-async function findTicketOr404(id: number): Promise<{ id: number }> {
-  const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true } });
+/**
+ * The ticket's fields named in `select` (its id by default), or a 404 when no
+ * ticket has that id. For routes that act on one ticket.
+ */
+async function findTicketOr404<S extends Prisma.TicketSelect = { id: true }>(
+  id: number,
+  select: S = { id: true } as S,
+): Promise<Prisma.TicketGetPayload<{ select: S }>> {
+  const ticket = await prisma.ticket.findUnique({ where: { id }, select });
   if (!ticket) throw new HttpError(404, "ticket not found");
-  return ticket;
+  return ticket as Prisma.TicketGetPayload<{ select: S }>;
 }
 
 // One page at a time, narrowed by any filters (?category=…, from core's
@@ -146,11 +155,7 @@ ticketsRouter.get<Record<string, string>, AssigneesResponse>(
 ticketsRouter.get<{ id: string }, TicketDetailResponse>("/api/tickets/:id", requireAuth, async (req, res) => {
   const id = parseOrThrow(ticketIdParamSchema, req.params.id);
 
-  const ticket = await prisma.ticket.findUnique({
-    where: { id },
-    select: TICKET_DETAIL_SELECT,
-  });
-  if (!ticket) throw new HttpError(404, "ticket not found");
+  const ticket = await findTicketOr404(id, TICKET_DETAIL_SELECT);
   sendJson(res, { ticket });
 });
 
@@ -209,3 +214,31 @@ ticketsRouter.post<{ id: string }, CreateReplyResponse>("/api/tickets/:id/replie
   });
   sendJson(res, { reply }, 201);
 });
+
+// Rewrites a draft reply with the model (../polish-reply.ts) and answers with
+// the result; nothing is stored. Same guard and same body rules as posting a
+// reply, so a draft that couldn't be sent isn't polished either. The ticket's
+// subject, customer and latest email go along as background. Rate-limited per
+// user, as each call is paid for.
+ticketsRouter.post<{ id: string }, PolishReplyResponse>(
+  "/api/tickets/:id/replies/polish",
+  requireAuth,
+  polishRateLimiter,
+  async (req, res) => {
+    const id = parseOrThrow(ticketIdParamSchema, req.params.id);
+    const { body } = parseBody(createReplySchema, req.body);
+
+    const ticket = await findTicketOr404(id, {
+      subject: true,
+      customer: { select: { name: true } },
+      messages: { orderBy: { receivedAt: "desc" }, take: 1, select: { bodyText: true } },
+    });
+
+    const polished = await polishReply(body, {
+      subject: ticket.subject,
+      customerName: ticket.customer.name,
+      latestMessage: ticket.messages[0]?.bodyText ?? null,
+    });
+    sendJson(res, { body: polished });
+  },
+);

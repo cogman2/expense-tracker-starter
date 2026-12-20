@@ -12,8 +12,10 @@
     "db:seed": "bun run prisma/seed.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai": "^4.0.141",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
+    "ai": "^7.1.15",
     "better-auth": "^1.6.20",
     "core": "workspace:*",
     "dompurify": "^3.5.1",

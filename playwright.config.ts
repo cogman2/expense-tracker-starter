@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { TEST_DATABASE_URL } from "./e2e/test-db";
 import { TEST_SUPPORT_EMAIL, TEST_WEBHOOK_SECRET } from "./e2e/webhook-env";
+import { FAKE_OPENAI_URL, TEST_OPENAI_API_KEY } from "./e2e/openai-env";
 
 // End-to-end test configuration. Playwright boots its own server + client
 // against an isolated test database (see e2e/global-setup.ts) so runs never
@@ -37,6 +38,15 @@ export default defineConfig({
   // Bun still loads the rest (BETTER_AUTH_SECRET, etc.) from server/.env,
   // and an already-set env var wins over the .env file.
   webServer: [
+    // A fake OpenAI (e2e/fake-openai.ts) for the reply box's Polish button. The
+    // server below gets a test key and is pointed at it, which overrides any
+    // real OPENAI_API_KEY in server/.env: a test run never makes a paid call.
+    {
+      command: "bun e2e/fake-openai.ts",
+      url: `${FAKE_OPENAI_URL}/health`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
     {
       command: "bun run --filter server start",
       url: `${SERVER_URL}/health`,
@@ -46,6 +56,8 @@ export default defineConfig({
         PORT: "3000",
         WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
         SUPPORT_EMAIL_ADDRESS: TEST_SUPPORT_EMAIL,
+        OPENAI_API_KEY: TEST_OPENAI_API_KEY,
+        OPENAI_BASE_URL: `${FAKE_OPENAI_URL}/v1`,
       },
       reuseExistingServer: false,
       timeout: 60_000,

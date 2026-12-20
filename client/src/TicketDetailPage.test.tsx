@@ -77,6 +77,8 @@ let respondAssignees: () => FakeResponse;
 let respondUpdate: (body: UpdateTicketInput) => FakeResponse | Promise<FakeResponse>;
 /** Answers POST /api/tickets/:id/replies, given the body sent. */
 let respondReply: (body: CreateReplyInput) => FakeResponse | Promise<FakeResponse>;
+/** Answers POST /api/tickets/:id/replies/polish, given the body sent. */
+let respondPolish: (body: CreateReplyInput) => FakeResponse | Promise<FakeResponse>;
 
 /** What the real server answers a PATCH with: the ticket's editable fields, as saved. */
 function saved(body: UpdateTicketInput, ticket: TicketDetail = detail()): FakeResponse {
@@ -103,8 +105,12 @@ beforeEach(() => {
   respondAssignees = () => ({ status: 200, data: { assignees: [ALEX, SAM] } });
   respondUpdate = (body) => saved(body);
   respondReply = (body) => ({ status: 201, data: { reply: replyFrom(body) } });
+  respondPolish = (body) => ({ status: 200, data: { body: `Polished: ${body.body.trim()}` } });
   fakeHttp((config) => {
     if (config.method === "patch") return respondUpdate(JSON.parse(config.data));
+    if (config.method === "post" && config.url?.endsWith("/replies/polish")) {
+      return respondPolish(JSON.parse(config.data));
+    }
     if (config.method === "post") return respondReply(JSON.parse(config.data));
     if (config.url === "/api/tickets/assignees") return respondAssignees();
     return respond();
@@ -731,5 +737,105 @@ describe("reply drafts", () => {
     renderAt("/tickets/43");
 
     expect(await replyBox()).toHaveValue("");
+  });
+});
+
+describe("TicketDetailPage polish", () => {
+  const replyBox = () => screen.findByRole("textbox", { name: "Reply" });
+  const polishButton = () => screen.findByRole("button", { name: "Polish" });
+  const sendButton = () => screen.findByRole("button", { name: "Send reply" });
+  const polishCalls = () =>
+    httpCalls()
+      .filter((call) => call.url?.endsWith("/replies/polish"))
+      .map((call) => [call.url, JSON.parse(call.data)]);
+  const replyPosts = () =>
+    httpCalls().filter((call) => call.method === "post" && call.url?.endsWith("/replies"));
+
+  test("comes before Send reply", async () => {
+    renderAt();
+    expect(comesBefore(await polishButton(), await sendButton())).toBe(true);
+  });
+
+  test("replaces the draft with the polished text and stores it, without sending", async () => {
+    const user = userEvent.setup();
+    renderAt();
+
+    await user.type(await replyBox(), "  try reset pw  ");
+    await user.click(await polishButton());
+
+    await waitFor(async () => expect(await replyBox()).toHaveValue("Polished: try reset pw"));
+    expect(polishCalls()).toEqual([["/api/tickets/42/replies/polish", { body: "try reset pw" }]]);
+    expect(loadDraft(replyDraftKey(SAM.id, 42))).toBe("Polished: try reset pw");
+    expect(replyPosts()).toEqual([]);
+  });
+
+  test("the polished text is what Send reply posts", async () => {
+    const user = userEvent.setup();
+    renderAt();
+
+    await user.type(await replyBox(), "try reset pw");
+    await user.click(await polishButton());
+    await waitFor(async () => expect(await replyBox()).toHaveValue("Polished: try reset pw"));
+    await user.click(await sendButton());
+
+    await waitFor(() => expect(replyPosts()).toHaveLength(1));
+    expect(JSON.parse(replyPosts()[0]!.data)).toEqual({ body: "Polished: try reset pw" });
+  });
+
+  test("refuses a blank draft without asking the server", async () => {
+    const user = userEvent.setup();
+    renderAt();
+
+    await user.click(await polishButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("reply body is required");
+    expect(polishCalls()).toEqual([]);
+  });
+
+  test("locks the box and both buttons while polishing", async () => {
+    const user = userEvent.setup();
+    respondPolish = () => ({ status: 200, pending: true });
+    renderAt();
+
+    await user.type(await replyBox(), "On it.");
+    await user.click(await polishButton());
+
+    expect(await screen.findByRole("button", { name: "Polishing…" })).toBeDisabled();
+    expect(await sendButton()).toBeDisabled();
+    expect(await replyBox()).toHaveAttribute("readonly");
+  });
+
+  test("a failed polish shows the server's message, or a fallback, and keeps the draft", async () => {
+    const user = userEvent.setup();
+    respondPolish = () => ({ status: 503, data: { error: "reply polishing is not configured" } });
+    renderAt();
+
+    await user.type(await replyBox(), "my draft");
+    await user.click(await polishButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("reply polishing is not configured");
+    expect(await replyBox()).toHaveValue("my draft");
+
+    respondPolish = () => ({ status: 500 });
+    await user.click(await polishButton());
+    await waitFor(async () =>
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not polish the reply."),
+    );
+    expect(await replyBox()).toHaveValue("my draft");
+    expect(loadDraft(replyDraftKey(SAM.id, 42))).toBe("my draft");
+  });
+
+  test("a successful retry clears the error from the failed polish", async () => {
+    const user = userEvent.setup();
+    respondPolish = () => ({ status: 502, data: { error: "could not polish the reply, try again" } });
+    renderAt();
+
+    await user.type(await replyBox(), "draft");
+    await user.click(await polishButton());
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    respondPolish = (body) => ({ status: 200, data: { body: `Better ${body.body}` } });
+    await user.click(await polishButton());
+    await waitFor(async () => expect(await replyBox()).toHaveValue("Better draft"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

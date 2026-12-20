@@ -1,4 +1,4 @@
-import { useId, useRef, type ChangeEvent } from "react";
+import { useId, useRef, useState, type ChangeEvent } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -25,6 +25,7 @@ import {
   getAssignees,
   getTicket,
   isNotFound,
+  polishReply,
   updateTicket,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
@@ -58,6 +59,10 @@ function BackLink() {
  * cached ticket at once, then the ticket refetches so the thread also picks up
  * anyone else's replies. A refused or failed post keeps the typed text.
  *
+ * Polish sends the draft to the server, which rewrites it with gpt-5.4-nano;
+ * the answer replaces the box's text (and the stored draft) for the agent to
+ * review before sending. A failed polish leaves the draft as it was.
+ *
  * The textarea has no maxLength on purpose: the browser would silently cut a
  * long paste short (and counts an emoji as two), so the schema's length message
  * says what is wrong instead.
@@ -77,19 +82,25 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
     handleSubmit,
     reset,
     setError,
+    clearErrors,
+    trigger,
+    getValues,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<CreateReplyInput>({
     resolver: zodResolver(createReplySchema),
     defaultValues: { body: draftKey ? loadDraft(draftKey) : "" },
   });
-  // isSubmitting disables the button only once React re-renders; two submits in
-  // the same tick would both get past it and post the reply twice. A ref is set
-  // synchronously, so the second one stops here.
-  const sending = useRef(false);
+  const [isPolishing, setIsPolishing] = useState(false);
+  // isSubmitting (and isPolishing) disable the buttons only once React
+  // re-renders; two clicks in the same tick would both get past them — posting
+  // the reply twice, or sending while a polish is about to overwrite the box. A
+  // ref is set synchronously, so the second one stops here.
+  const busy = useRef(false);
 
   const onSubmit = handleSubmit(async (values) => {
-    if (sending.current) return;
-    sending.current = true;
+    if (busy.current) return;
+    busy.current = true;
     let reply: TicketReply;
     try {
       reply = await createReply(ticketId, values);
@@ -97,7 +108,7 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
       setError("root", { message: apiErrorMessage(err, "Could not send the reply.") });
       return;
     } finally {
-      sending.current = false;
+      busy.current = false;
     }
     queryClient.setQueryData<TicketDetailData>(queryKeys.tickets.detail(ticketId), (old) =>
       old && !old.replies.some((r) => r.id === reply.id)
@@ -112,6 +123,29 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
     if (draftKey) clearDraft(draftKey);
   });
 
+  const onPolish = async () => {
+    if (busy.current) return;
+    // Same rules as sending: a blank or over-long draft is refused here, with
+    // the same message, rather than by the server.
+    if (!(await trigger("body"))) return;
+    busy.current = true;
+    setIsPolishing(true);
+    clearErrors("root");
+    try {
+      // Parsed, as handleSubmit would, so the server gets the trimmed body.
+      const draft = createReplySchema.parse(getValues());
+      const polished = await polishReply(ticketId, draft);
+      setValue("body", polished, { shouldDirty: true });
+      if (draftKey) saveDraft(draftKey, polished);
+    } catch (err) {
+      setError("root", { message: apiErrorMessage(err, "Could not polish the reply.") });
+    } finally {
+      busy.current = false;
+      setIsPolishing(false);
+    }
+  };
+
+  const isBusy = isSubmitting || isPolishing;
   const error = errors.body?.message ?? errors.root?.message;
   return (
     <form className="mt-4" onSubmit={onSubmit} noValidate>
@@ -124,7 +158,7 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm read-only:opacity-60"
-        readOnly={isSubmitting}
+        readOnly={isBusy}
         {...register("body", {
           onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
             if (draftKey) saveDraft(draftKey, event.target.value);
@@ -136,9 +170,14 @@ function ReplyForm({ ticketId }: { ticketId: number }) {
           {error}
         </p>
       )}
-      <Button type="submit" className="mt-2" disabled={isSubmitting}>
-        {isSubmitting ? "Sending…" : "Send reply"}
-      </Button>
+      <div className="mt-2 flex gap-2">
+        <Button type="button" variant="outline" disabled={isBusy} onClick={onPolish}>
+          {isPolishing ? "Polishing…" : "Polish"}
+        </Button>
+        <Button type="submit" disabled={isBusy}>
+          {isSubmitting ? "Sending…" : "Send reply"}
+        </Button>
+      </div>
     </form>
   );
 }

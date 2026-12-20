@@ -39,3 +39,15 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "too_many_requests" },
 });
+
+// Per-user limiter for POST /api/tickets/:id/replies/polish: every request is a
+// paid model call. Unlike the auth limiters it runs in every environment, and it
+// keys by the signed-in user, so it must come after requireAuth.
+export const polishRateLimiter = rateLimit({
+  windowMs: envMinutes("POLISH_RATE_LIMIT_WINDOW_MIN", 1),
+  limit: envCount("POLISH_RATE_LIMIT_MAX", 20),
+  keyGenerator: (req) => req.auth!.user.id,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "too many polish requests, wait a minute and try again" },
+});

@@ -6,6 +6,7 @@ import type {
   CreateReplyInput,
   CreateReplyResponse,
   CreateUserInput,
+  PolishReplyResponse,
   TicketAssignee,
   TicketDetail,
   TicketDetailResponse,
@@ -191,6 +192,22 @@ export async function createReply(
     { signal },
   );
   return data.reply;
+}
+
+// Asks the model (gpt-5.4-nano, server-side) to rewrite a draft reply; answers
+// with the polished text. Nothing is stored. 503 when the server has no OpenAI
+// key, 502 when the model call fails, 429 when polishing too often.
+export async function polishReply(
+  ticketId: number,
+  input: CreateReplyInput,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { data } = await api.post<PolishReplyResponse>(
+    `/api/tickets/${ticketId}/replies/polish`,
+    input,
+    { signal },
+  );
+  return data.body;
 }
 
 /** Shown for a 401: the session ended while the form was open. */

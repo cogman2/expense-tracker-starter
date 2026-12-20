@@ -90,3 +90,12 @@ export interface TicketUpdateResponse {
 export interface CreateReplyResponse {
   reply: TicketReply;
 }
+
+/**
+ * POST /api/tickets/:id/replies/polish: the draft (sent as CreateReplyInput)
+ * rewritten by the model. Nothing is stored; the agent reviews it and sends it
+ * as an ordinary reply.
+ */
+export interface PolishReplyResponse {
+  body: string;
+}

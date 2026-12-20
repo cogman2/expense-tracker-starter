@@ -1,5 +1,9 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { envCount, envMinutes } from "./rate-limit";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import express, { type Request } from "express";
+import { envCount, envMinutes, polishRateLimiter } from "./rate-limit";
 
 // The limiters only run in production, so a bad override would surface there
 // first. These pin how an override is read: a positive number wins, anything
@@ -36,5 +40,47 @@ describe("envMinutes", () => {
     expect(envMinutes(VAR, 15)).toBe(15 * 60 * 1000);
     process.env[VAR] = "2";
     expect(envMinutes(VAR, 15)).toBe(2 * 60 * 1000);
+  });
+});
+
+// polishRateLimiter, mounted on a bare app behind a stand-in for requireAuth
+// that signs the caller in as the user named in the X-User header.
+describe("polishRateLimiter", () => {
+  let server: Server;
+  let base: string;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use((req, _res, next) => {
+      req.auth = { user: { id: req.get("X-User") } } as unknown as Request["auth"];
+      next();
+    });
+    app.post("/polish", polishRateLimiter, (_req, res) => {
+      res.json({ ok: true });
+    });
+    server = app.listen(0);
+    await once(server, "listening");
+    base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => server.close());
+
+  const polishAs = (user: string) =>
+    fetch(`${base}/polish`, { method: "POST", headers: { "X-User": user } });
+
+  test("allows 20 a minute per user, then answers a JSON 429", async () => {
+    for (let i = 0; i < 20; i++) expect((await polishAs("u1")).status).toBe(200);
+
+    const refused = await polishAs("u1");
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({
+      error: "too many polish requests, wait a minute and try again",
+    });
+    expect(refused.headers.get("RateLimit-Policy")).toContain("20");
+  });
+
+  test("counts each user separately", async () => {
+    for (let i = 0; i < 20; i++) await polishAs("u2");
+    expect((await polishAs("u2")).status).toBe(429);
+    expect((await polishAs("u3")).status).toBe(200);
   });
 });
