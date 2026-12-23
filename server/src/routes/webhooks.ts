@@ -7,7 +7,12 @@
 import express from "express";
 import { inboundEmailSchema } from "core";
 import { ingestEmail } from "../inbound";
-import { isForSupport, supportAddressFrom } from "../inbound-rules";
+import {
+  ingestFailureStatus,
+  ingestFailureSummary,
+  isForSupport,
+  supportAddressFrom,
+} from "../inbound-rules";
 import { requireWebhookSecret } from "../middleware/require-webhook-secret";
 import { parseBody } from "../schemas";
 
@@ -40,14 +45,17 @@ webhooksRouter.post(
     }
 
     // Caught here rather than left to the JSON error handler so the sender gets
-    // this message and the failure is logged. A 500 tells it to retry; the
-    // duplicate check makes that retry safe.
+    // this message and the failure is logged. A 500 tells it to retry (the
+    // duplicate check makes that retry safe); a 422 says this email can never
+    // be stored, so it is not retried forever. The log names the error, not its
+    // message, which can quote the email.
     try {
       const { ticketId, outcome } = await ingestEmail(email);
       res.status(outcome === "created" ? 201 : 200).json({ ticketId, outcome });
     } catch (err) {
-      console.error("[webhooks] inbound email failed", err);
-      res.status(500).json({ error: "could not store the email" });
+      const status = ingestFailureStatus(err);
+      console.error(`[webhooks] inbound email failed (${status}): ${ingestFailureSummary(err)}`);
+      res.status(status).json({ error: "could not store the email" });
     }
   },
 );

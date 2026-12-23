@@ -28,6 +28,12 @@ export const Role = {
 } as const satisfies { [R in UserRole]: R };
 
 export const MIN_PASSWORD_LENGTH = 8;
+/**
+ * The longest password accepted. Better Auth refuses longer ones at sign-in, so
+ * an account created with one could never sign in; the server hands this same
+ * number to Better Auth (server/src/auth.ts) so the two can't drift apart.
+ */
+export const MAX_PASSWORD_LENGTH = 128;
 
 /**
  * Whether a user may be soft-deleted. Admin accounts never can — which also
@@ -71,6 +77,10 @@ export const createUserSchema = z.object(
       .min(
         MIN_PASSWORD_LENGTH,
         `password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      )
+      .max(
+        MAX_PASSWORD_LENGTH,
+        `password must be at most ${MAX_PASSWORD_LENGTH} characters`,
       ),
     role: z.enum(ROLES, { error: `role must be one of ${ROLES.join(", ")}` }),
   },

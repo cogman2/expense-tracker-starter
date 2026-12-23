@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   canDeleteUser,
   createUserSchema,
+  MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   Role,
   ROLES,
@@ -53,6 +54,17 @@ describe("createUserSchema", () => {
   test("rejects a password shorter than the minimum", () => {
     expect(messageFor({ ...valid, password: "a".repeat(MIN_PASSWORD_LENGTH - 1) })).toBe(
       "password must be at least 8 characters",
+    );
+  });
+
+  // Better Auth refuses longer passwords at sign-in, so such an account could
+  // never sign in.
+  test("rejects a password longer than the maximum, and accepts one at it", () => {
+    expect(messageFor({ ...valid, password: "a".repeat(MAX_PASSWORD_LENGTH + 1) })).toBe(
+      "password must be at most 128 characters",
+    );
+    expect(createUserSchema.safeParse({ ...valid, password: "a".repeat(MAX_PASSWORD_LENGTH) }).success).toBe(
+      true,
     );
   });
 

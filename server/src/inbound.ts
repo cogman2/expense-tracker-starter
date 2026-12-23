@@ -91,17 +91,24 @@ export async function ingestEmail(
   }
 }
 
-// The ticket this email continues, if any. The subject token is checked against
-// the sender, because ticket numbers are sequential and easy to guess; the reply
-// headers are not, since they carry Message-IDs only a recipient would know.
+// The ticket this email continues, if any: only one whose customer is the
+// sender, whichever way it is found. Ticket numbers are sequential and a
+// Message-ID can reach third parties (a CC, a forward), so neither alone may
+// put mail on someone else's ticket; a reply from another address (a
+// colleague) starts a ticket of its own. An email the provider says failed
+// sender authentication (senderAuthenticated: false) joins nothing, as its
+// From may be forged; providers that don't report it are trusted on From.
 async function findThreadTicket(
   tx: Prisma.TransactionClient,
   email: InboundEmailInput,
 ) {
+  if (email.senderAuthenticated === false) return null;
+  const sendersTicket = { customer: { email: email.from.email } };
+
   const tokenId = parseTicketToken(email.subject);
   if (tokenId !== null) {
     const ticket = await tx.ticket.findFirst({
-      where: { id: tokenId, customer: { email: email.from.email } },
+      where: { id: tokenId, ...sendersTicket },
       select: { id: true, status: true },
     });
     if (ticket) return ticket;
@@ -112,7 +119,7 @@ async function findThreadTicket(
   );
   if (ids.length === 0) return null;
   const earlier = await tx.message.findFirst({
-    where: { messageId: { in: ids } },
+    where: { messageId: { in: ids }, ticket: sendersTicket },
     orderBy: { receivedAt: "desc" },
     select: { ticket: { select: { id: true, status: true } } },
   });

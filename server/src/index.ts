@@ -1,7 +1,8 @@
 import express from "express";
+import helmet from "helmet";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth";
-import { authRateLimiter, signInRateLimiter } from "./rate-limit";
+import { authRateLimiter, rateLimitsApply, signInRateLimiter } from "./rate-limit";
 import { prisma } from "./db";
 import { ticketsRouter } from "./routes/tickets";
 import { usersRouter } from "./routes/users";
@@ -23,14 +24,24 @@ export interface ApiReadiness {
 const app = express();
 const PORT = Number(process.env.PORT ?? 3000);
 
-// Rate limiting for the auth surface, production only. Off in dev/test so local
-// work and the Playwright e2e suite are unaffected. Registered before the auth
-// mount so it runs ahead of the handler.
-if (process.env.NODE_ENV === "production") {
-  // Trust the reverse proxy so client IPs (not the proxy's) are the rate-limit
-  // keys; required for correct keying and to satisfy express-rate-limit's proxy
-  // validation. TRUST_PROXY is the number of proxy hops in front of the app.
-  app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 1));
+// Security headers on every response (nosniff, frame and referrer policy, HSTS,
+// a strict CSP for these JSON answers), and no X-Powered-By advertising Express.
+app.disable("x-powered-by");
+app.use(helmet());
+
+// Trust the reverse proxy so client IPs (not the proxy's) are the rate-limit
+// keys. TRUST_PROXY is the number of proxy hops in front of the app; production
+// assumes one. Without a proxy it must stay off, or a client could pick its own
+// rate-limit key with an X-Forwarded-For header.
+const trustProxy =
+  process.env.TRUST_PROXY ?? (process.env.NODE_ENV === "production" ? "1" : undefined);
+if (trustProxy !== undefined) app.set("trust proxy", Number(trustProxy));
+
+// Rate limiting for the auth surface: on unless NODE_ENV says development or
+// test, so a deployment that forgot NODE_ENV=production is still protected.
+// `bun run dev` and the Playwright suite set those values. Registered before
+// the auth mount so it runs ahead of the handler.
+if (rateLimitsApply(process.env.NODE_ENV)) {
   app.use("/api/auth/sign-in", signInRateLimiter);
   app.use("/api/auth", authRateLimiter);
 }

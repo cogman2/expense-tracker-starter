@@ -119,3 +119,12 @@ test.describe("path param errors", () => {
     expect(JSON.parse(body)).toEqual({ error: "malformed URL" });
   });
 });
+
+test.describe("security headers", () => {
+  test("API responses carry nosniff and do not advertise Express", async () => {
+    const res = await fetch("http://localhost:3000/health");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("x-powered-by")).toBeNull();
+  });
+});

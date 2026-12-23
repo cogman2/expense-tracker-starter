@@ -64,6 +64,19 @@ describe("createIsolatedSanitizer", () => {
     expect(warned()).toContain("over the size cap");
   }, SLOW);
 
+  test("past maxPending waiting parts, drops the next at once, and takes more once they finish", async () => {
+    const sanitize = createIsolatedSanitizer({ maxPending: 2 });
+    const first = sanitize("<b>1</b>");
+    const second = sanitize("<b>2</b>");
+    const [third, elapsed] = await timed(sanitize("<b>3</b>"));
+    expect(third).toBeNull();
+    expect(elapsed).toBeLessThan(100);
+    expect(warned()).toContain("2 parts already waiting");
+
+    expect(await Promise.all([first, second])).toEqual(["<b>1</b>", "<b>2</b>"]);
+    expect(await sanitize("<b>4</b>")).toBe("<b>4</b>");
+  }, SLOW);
+
   test("gives up on a worker that never becomes ready, and tries a new one next time", async () => {
     const sanitize = createIsolatedSanitizer({ workerUrl: testWorker("never-ready"), startLimitMs: 300 });
     const [first, elapsed] = await timed(sanitize("<p>a</p>"));

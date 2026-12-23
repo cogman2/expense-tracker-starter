@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { INBOUND_MAX_RECIPIENTS, MESSAGE_ID_MAX_LENGTH } from "core";
 import { buildEmail, createTicket, post, uid } from "./inbound-helpers";
 import { TEST_SUPPORT_EMAIL } from "./webhook-env";
 
@@ -22,6 +23,29 @@ test.describe("inbound email webhook: validation and limits", () => {
     expect(await res.json()).toEqual({ error: "messageId is required" });
   });
 
+  test("rejects a messageId over the Message-ID limit with 400 and the exact message", async () => {
+    const res = await post(buildEmail({ messageId: "m".repeat(MESSAGE_ID_MAX_LENGTH + 1) }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: `messageId must be at most ${MESSAGE_ID_MAX_LENGTH} characters`,
+    });
+  });
+
+  test("rejects more recipients than allowed with 400 and the exact message", async () => {
+    const to = Array.from({ length: INBOUND_MAX_RECIPIENTS + 1 }, (_, i) => `r${i}-${uid()}@example.com`);
+    const res = await post(buildEmail({ to }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: `to must list at most ${INBOUND_MAX_RECIPIENTS} addresses`,
+    });
+  });
+
+  test("rejects a non-boolean senderAuthenticated with 400", async () => {
+    const res = await post(buildEmail({ senderAuthenticated: "yes" }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "senderAuthenticated must be true or false" });
+  });
+
   test("accepts a body over the global 100 KB limit (route allows 5 MB)", async () => {
     const res = await post(buildEmail({ text: "x".repeat(300 * 1024) }));
     expect(res.status).toBe(201);
@@ -39,10 +63,31 @@ test.describe("inbound email webhook: threading", () => {
     expect(json.ticketId).not.toBe(ticketId);
   });
 
+  test("an In-Reply-To reply from a different address creates a new ticket", async () => {
+    const { email, ticketId } = await createTicket();
+    const res = await post(buildEmail({ inReplyTo: `<${email.messageId}>` }));
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { ticketId: number; outcome: string };
+    expect(json.outcome).toBe("created");
+    expect(json.ticketId).not.toBe(ticketId);
+  });
+
+  test("a References reply from a different address creates a new ticket", async () => {
+    const { email, ticketId } = await createTicket();
+    const res = await post(buildEmail({ references: [`<${email.messageId}>`] }));
+    expect(res.status).toBe(201);
+    const json = (await res.json()) as { ticketId: number; outcome: string };
+    expect(json.outcome).toBe("created");
+    expect(json.ticketId).not.toBe(ticketId);
+  });
+
   test("a reply via References only is appended", async () => {
     const { email, ticketId } = await createTicket();
     const res = await post(
-      buildEmail({ references: [`<unrelated-${uid()}@mail.test>`, `<${email.messageId}>`] }),
+      buildEmail({
+        from: email.from,
+        references: [`<unrelated-${uid()}@mail.test>`, `<${email.messageId}>`],
+      }),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ticketId, outcome: "appended" });

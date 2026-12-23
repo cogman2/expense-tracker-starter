@@ -35,15 +35,20 @@ export function resolveTestDatabaseUrl(): string {
 export const TEST_DATABASE_URL = resolveTestDatabaseUrl();
 
 /**
- * Safety guard for destructive operations (migrate reset): the target database
- * name must contain "test", so we can never wipe the real database by mistake.
+ * Safety guard for destructive operations (the suite truncates the database):
+ * it must be on this machine and have "test" as a word of its name (the same
+ * rule as server/prisma/db-guards.ts), so the real database, or a remote one
+ * that happens to be called *test*, can never be wiped by mistake.
  */
 export function assertIsTestDatabase(url: string): void {
-  const dbName = new URL(url).pathname.replace(/^\//, "");
-  if (!/test/i.test(dbName)) {
+  const { hostname, pathname } = new URL(url);
+  const dbName = pathname.replace(/^\//, "");
+  const local = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname);
+  if (!local || !/(^|[_-])test($|[_-])/i.test(dbName)) {
     throw new Error(
-      `Refusing to use "${dbName}" as the test database — its name must contain ` +
-        `"test". Point TEST_DATABASE_URL at a dedicated database.`,
+      `Refusing to use "${dbName}" on ${hostname} as the test database — it must be a ` +
+        `local database with "test" as a word of its name (e.g. helpdesk_test). ` +
+        `Point TEST_DATABASE_URL at a dedicated database.`,
     );
   }
 }

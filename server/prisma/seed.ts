@@ -2,6 +2,7 @@ import "dotenv/config";
 import { ROLES, Role, type UserRole } from "core";
 import { prisma } from "../src/db";
 import { createCredentialUser } from "../src/users";
+import { isLocalDatabase } from "./db-guards";
 
 // Seeds a single user (admin or agent). The public sign-up endpoint is
 // disabled (see src/auth.ts), so the user is created the same way
@@ -19,12 +20,16 @@ async function main() {
   const name = process.env.SEED_USER_NAME ?? "Admin";
   const role = process.env.SEED_USER_ROLE ?? Role.admin;
 
-  // Never provision a real account with the well-known default password in a
-  // production-like environment; require an explicit, non-default value there.
+  // Never provision a real account with the well-known default password: it is
+  // allowed only for a database on this machine, outside production. Checking
+  // the database, not just NODE_ENV, means a forgotten NODE_ENV=production
+  // can't put "password123" on a remote server.
   if (!password || password === "password123") {
-    if (process.env.NODE_ENV === "production") {
+    const local = isLocalDatabase(process.env.DATABASE_URL ?? "");
+    if (process.env.NODE_ENV === "production" || !local) {
       throw new Error(
-        "SEED_USER_PASSWORD must be set to a strong, non-default value in production.",
+        "SEED_USER_PASSWORD must be set to a strong, non-default value " +
+          "(the default is only allowed for a local development or test database).",
       );
     }
     console.warn(

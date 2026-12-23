@@ -16,6 +16,13 @@ export const MAX_EMAIL_HTML_LENGTH = 1_000_000;
 export const SANITIZE_TIME_LIMIT_MS = 2_000;
 /** How long a fresh worker may take to load jsdom. */
 export const WORKER_START_LIMIT_MS = 15_000;
+/**
+ * The most HTML parts waiting or being sanitized at once. Jobs run one at a
+ * time, and a hostile part costs its whole time limit plus a worker restart, so
+ * a burst of them would delay every webhook call and hold their HTML in memory.
+ * Past this many, an email is stored with its plain text only.
+ */
+export const MAX_PENDING_SANITIZE_JOBS = 20;
 
 export interface IsolatedSanitizerOptions {
   /** The worker script; tests swap in ones that misbehave on purpose. */
@@ -23,6 +30,7 @@ export interface IsolatedSanitizerOptions {
   maxLength?: number;
   timeLimitMs?: number;
   startLimitMs?: number;
+  maxPending?: number;
 }
 
 /**
@@ -34,7 +42,9 @@ export function createIsolatedSanitizer({
   maxLength = MAX_EMAIL_HTML_LENGTH,
   timeLimitMs = SANITIZE_TIME_LIMIT_MS,
   startLimitMs = WORKER_START_LIMIT_MS,
+  maxPending = MAX_PENDING_SANITIZE_JOBS,
 }: IsolatedSanitizerOptions = {}) {
+  let pending = 0;
   let worker: Worker | null = null;
   let ready: Promise<Worker> | null = null;
   let nextId = 1;
@@ -110,12 +120,21 @@ export function createIsolatedSanitizer({
       console.warn(`[sanitize] html part of ${html.length} chars dropped: over the size cap`);
       return Promise.resolve(null);
     }
-    const job = queue.then(() =>
-      runJob(html).catch((err: unknown) => {
-        console.warn("[sanitize] html part dropped:", err instanceof Error ? err.message : err);
-        return null;
-      }),
-    );
+    if (pending >= maxPending) {
+      console.warn(`[sanitize] html part dropped: ${pending} parts already waiting`);
+      return Promise.resolve(null);
+    }
+    pending++;
+    const job = queue
+      .then(() =>
+        runJob(html).catch((err: unknown) => {
+          console.warn("[sanitize] html part dropped:", err instanceof Error ? err.message : err);
+          return null;
+        }),
+      )
+      .finally(() => {
+        pending--;
+      });
     queue = job;
     return job;
   };

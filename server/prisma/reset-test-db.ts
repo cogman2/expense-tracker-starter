@@ -3,22 +3,17 @@
 // This is a guard-free alternative to `prisma migrate reset`, which Prisma 7
 // blocks when invoked by an AI agent. It connects with the app's own Prisma
 // client (so it honours DATABASE_URL from the environment) and refuses to run
-// unless the target database name contains "test".
+// unless the target is a local test database (./db-guards.ts).
 import { prisma } from "../src/db";
+import { isLocalTestDatabase, parseDatabaseUrl } from "./db-guards";
 
 const url = process.env.DATABASE_URL ?? "";
-const dbName = (() => {
-  try {
-    return new URL(url).pathname.replace(/^\//, "");
-  } catch {
-    return "";
-  }
-})();
+const dbName = parseDatabaseUrl(url)?.name ?? "";
 
-if (!/test/i.test(dbName)) {
+if (!isLocalTestDatabase(url)) {
   throw new Error(
-    `Refusing to truncate "${dbName}" — the database name must contain "test". ` +
-      "Set DATABASE_URL to the dedicated test database.",
+    `Refusing to truncate "${dbName}" — it must be a database on this machine with ` +
+      `"test" as a word of its name (e.g. helpdesk_test). Set DATABASE_URL to the dedicated test database.`,
   );
 }
 

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import { fromNodeHeaders } from "better-auth/node";
 import { Role } from "core";
 import { auth } from "./auth";
+import { prisma } from "./db";
 
 // The shape Better Auth returns from getSession (a { session, user } pair).
 type AuthContext = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
@@ -19,6 +20,11 @@ declare global {
 
 // Route guard: rejects unauthenticated requests with 401, otherwise attaches
 // the session/user to `req.auth` and continues.
+//
+// A soft-deleted user is refused too. Deleting a user revokes their sessions
+// and the session-create hook (./auth.ts) blocks new ones, but a sign-in that
+// passed the hook just before the delete committed could still finish creating
+// a session after the revoke; checking here closes that window.
 export async function requireAuth(
   req: Request,
   res: Response,
@@ -28,13 +34,18 @@ export async function requireAuth(
     headers: fromNodeHeaders(req.headers),
   });
 
-  if (!session) {
+  if (!session || (await isDeleted(session.user.id))) {
     res.status(401).json({ error: "unauthorized" });
     return;
   }
 
   req.auth = session;
   next();
+}
+
+async function isDeleted(userId: string): Promise<boolean> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+  return !user || user.deletedAt !== null;
 }
 
 // Route guard: like requireAuth, but additionally requires the admin role.

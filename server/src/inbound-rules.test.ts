@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ingestFailureStatus,
+  ingestFailureSummary,
   isForSupport,
   parseTicketToken,
   supportAddressFrom,
@@ -49,5 +51,36 @@ describe("supportAddressFrom", () => {
     expect(supportAddressFrom({})).toBeNull();
     expect(supportAddressFrom({ SUPPORT_EMAIL_ADDRESS: "" })).toBeNull();
     expect(supportAddressFrom({ SUPPORT_EMAIL_ADDRESS: "   " })).toBeNull();
+  });
+});
+
+// Shaped like Prisma's errors (name, and code for known request errors).
+const prismaError = (name: string, code?: string) =>
+  Object.assign(new Error("Invalid value for column body_text: Hello, I'm Jane <jane@x.com>"), {
+    name,
+    ...(code ? { code } : {}),
+  });
+
+describe("ingestFailureStatus", () => {
+  test("an email that can never be stored is a 422, so the provider stops retrying", () => {
+    for (const code of ["P2000", "P2006", "P2007", "P2011", "P2020"]) {
+      expect(ingestFailureStatus(prismaError("PrismaClientKnownRequestError", code)), code).toBe(422);
+    }
+    expect(ingestFailureStatus(prismaError("PrismaClientValidationError"))).toBe(422);
+  });
+
+  test("a failure a retry may fix is a 500", () => {
+    expect(ingestFailureStatus(prismaError("PrismaClientKnownRequestError", "P2034"))).toBe(500);
+    expect(ingestFailureStatus(prismaError("PrismaClientInitializationError"))).toBe(500);
+    expect(ingestFailureStatus(new Error("connection reset"))).toBe(500);
+    expect(ingestFailureStatus("weird")).toBe(500);
+  });
+});
+
+describe("ingestFailureSummary", () => {
+  test("names the error and its code, never its message", () => {
+    const summary = ingestFailureSummary(prismaError("PrismaClientKnownRequestError", "P2000"));
+    expect(summary).toBe("PrismaClientKnownRequestError P2000");
+    expect(ingestFailureSummary(new TypeError("jane@x.com"))).toBe("TypeError");
   });
 });

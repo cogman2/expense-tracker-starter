@@ -3,7 +3,21 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import express, { type Request } from "express";
-import { envCount, envMinutes, polishRateLimiter } from "./rate-limit";
+import { envCount, envMinutes, polishRateLimiter, rateLimitsApply } from "./rate-limit";
+
+// A deployment that forgets NODE_ENV=production must still be rate-limited.
+describe("rateLimitsApply", () => {
+  test("is off only for development and test", () => {
+    expect(rateLimitsApply("development")).toBe(false);
+    expect(rateLimitsApply("test")).toBe(false);
+  });
+
+  test("is on for production, an unset NODE_ENV, or anything else", () => {
+    for (const env of ["production", undefined, "", "staging", "Production"]) {
+      expect(rateLimitsApply(env), String(env)).toBe(true);
+    }
+  });
+});
 
 // The limiters only run in production, so a bad override would surface there
 // first. These pin how an override is read: a positive number wins, anything

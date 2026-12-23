@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { TicketStatus } from "core";
+import { INBOUND_MAX_LINE_LENGTH, TicketStatus } from "core";
 import { db } from "./db";
 import {
   buildEmail,
@@ -179,7 +179,7 @@ test.describe("inbound email storage: nothing stored", () => {
 
   test("a redelivered reply is a duplicate of its thread and adds no message", async () => {
     const { email: first, ticketId } = await createTicket();
-    const { email: reply, result } = await send({ inReplyTo: `<${first.messageId}>` }, 200);
+    const { email: reply, result } = await send({ from: first.from, inReplyTo: `<${first.messageId}>` }, 200);
     expect(result).toEqual({ ticketId, outcome: "appended" });
     expect(await db.message.count({ where: { ticketId } })).toBe(2);
 
@@ -255,7 +255,7 @@ test.describe("inbound email storage: reopening", () => {
       const { email, ticketId } = await createTicket();
       await db.ticket.update({ where: { id: ticketId }, data: { status } });
 
-      const { result } = await send({ inReplyTo: `<${email.messageId}>` }, 200);
+      const { result } = await send({ from: email.from, inReplyTo: `<${email.messageId}>` }, 200);
       expect(result).toEqual({ ticketId, outcome: "appended" });
       expect((await db.ticket.findUniqueOrThrow({ where: { id: ticketId } })).status).toBe(
         TicketStatus.open,
@@ -265,7 +265,7 @@ test.describe("inbound email storage: reopening", () => {
 
   test("a reply to an already-open ticket leaves it open", async () => {
     const { email, ticketId } = await createTicket();
-    await send({ inReplyTo: email.messageId }, 200);
+    await send({ from: email.from, inReplyTo: email.messageId }, 200);
     expect((await db.ticket.findUniqueOrThrow({ where: { id: ticketId } })).status).toBe(
       TicketStatus.open,
     );
@@ -327,25 +327,95 @@ test.describe("inbound email storage: threading precedence", () => {
     expect(await db.message.count({ where: { ticketId: b.ticketId } })).toBe(1);
   });
 
-  test("a reply from a different address via In-Reply-To joins the ticket without changing its customer", async () => {
+  test("a reply from a different address via In-Reply-To starts its own ticket and leaves the original untouched", async () => {
     const a = await createTicket();
     const colleague = `colleague-${uid()}@example.com`;
 
     const { email, result } = await send(
       { from: { email: colleague, name: "Colleague" }, inReplyTo: `<${a.email.messageId}>` },
-      200,
+      201,
     );
-    expect(result).toEqual({ ticketId: a.ticketId, outcome: "appended" });
+    expect(result.outcome).toBe("created");
+    expect(result.ticketId).not.toBe(a.ticketId);
 
     const message = await db.message.findUniqueOrThrow({ where: { messageId: email.messageId } });
-    expect(message.ticketId).toBe(a.ticketId);
+    expect(message.ticketId).toBe(result.ticketId);
     expect(message.fromEmail).toBe(colleague);
 
-    const ticket = await db.ticket.findUniqueOrThrow({
+    const created = await db.ticket.findUniqueOrThrow({
+      where: { id: result.ticketId },
+      include: { customer: true },
+    });
+    expect(created.customer.email).toBe(colleague);
+
+    const original = await db.ticket.findUniqueOrThrow({
       where: { id: a.ticketId },
       include: { customer: true },
     });
-    expect(ticket.customer.email).toBe(a.email.from.email);
-    expect(await db.customer.findUnique({ where: { email: colleague } })).not.toBeNull();
+    expect(original.customer.email).toBe(a.email.from.email);
+    expect(await db.message.count({ where: { ticketId: a.ticketId } })).toBe(1);
+  });
+
+  test("a forged-looking References reply from another address starts a new ticket", async () => {
+    const a = await createTicket();
+    const { result } = await send(
+      { references: [`<${a.email.messageId}>`] },
+      201,
+    );
+    expect(result.outcome).toBe("created");
+    expect(result.ticketId).not.toBe(a.ticketId);
+    expect(await db.message.count({ where: { ticketId: a.ticketId } })).toBe(1);
+  });
+});
+
+test.describe("inbound email storage: sender authentication", () => {
+  test("senderAuthenticated: false never joins a ticket, by token or In-Reply-To", async () => {
+    const a = await createTicket();
+    const { result } = await send(
+      {
+        from: a.email.from,
+        subject: `Re: x [Ticket #${a.ticketId}]`,
+        inReplyTo: `<${a.email.messageId}>`,
+        senderAuthenticated: false,
+      },
+      201,
+    );
+    expect(result.outcome).toBe("created");
+    expect(result.ticketId).not.toBe(a.ticketId);
+    expect(await db.message.count({ where: { ticketId: a.ticketId } })).toBe(1);
+  });
+
+  test("senderAuthenticated: true from the customer still appends", async () => {
+    const a = await createTicket();
+    const { result } = await send(
+      {
+        from: a.email.from,
+        subject: `Re: x [Ticket #${a.ticketId}]`,
+        inReplyTo: `<${a.email.messageId}>`,
+        senderAuthenticated: true,
+      },
+      200,
+    );
+    expect(result).toEqual({ ticketId: a.ticketId, outcome: "appended" });
+    expect(await db.message.count({ where: { ticketId: a.ticketId } })).toBe(2);
+  });
+});
+
+test.describe("inbound email storage: bounds and NUL bytes", () => {
+  test("a NUL byte in the text is stripped and the email stored", async () => {
+    const { result } = await send({ text: "before\u0000after" }, 201);
+    const message = await db.message.findFirstOrThrow({ where: { ticketId: result.ticketId } });
+    expect(message.bodyText).toBe("beforeafter");
+    expect(message.bodyText).not.toContain("\u0000");
+  });
+
+  test("a subject over the line limit is stored cut, not refused", async () => {
+    const { result } = await send({ subject: "s".repeat(INBOUND_MAX_LINE_LENGTH + 500) }, 201);
+    const ticket = await db.ticket.findUniqueOrThrow({
+      where: { id: result.ticketId },
+      include: { messages: true },
+    });
+    expect(ticket.subject).toHaveLength(INBOUND_MAX_LINE_LENGTH);
+    expect(ticket.messages[0]!.subject).toHaveLength(INBOUND_MAX_LINE_LENGTH);
   });
 });

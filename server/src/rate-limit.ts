@@ -1,6 +1,7 @@
 import rateLimit from "express-rate-limit";
 
-// Rate limiters for the auth surface. Applied only in production (see index.ts).
+// Rate limiters for the auth surface. Applied everywhere but NODE_ENV=development
+// or test (rateLimitsApply, used by index.ts).
 // Both key by client IP (which requires `trust proxy` behind a reverse proxy),
 // use the in-memory store, and respond with a JSON 429 plus RateLimit-* headers.
 //
@@ -11,6 +12,15 @@ import rateLimit from "express-rate-limit";
 export function envCount(envVar: string, fallback: number): number {
   const raw = Number(process.env[envVar]);
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
+/**
+ * Whether the auth rate limiters run. Only NODE_ENV=development or test turns
+ * them off (local work and the e2e suite sign in often); anything else,
+ * including an unset NODE_ENV, keeps them on.
+ */
+export function rateLimitsApply(nodeEnv: string | undefined): boolean {
+  return nodeEnv !== "development" && nodeEnv !== "test";
 }
 
 /** envCount read as minutes and returned in milliseconds, as rateLimit's windowMs wants. */

@@ -21,12 +21,43 @@ export const NO_SUBJECT = "(no subject)";
 // brackets, so `<a@b>` in an In-Reply-To matches the `a@b` saved earlier.
 const stripBrackets = (value: string) => value.replace(/^<|>$/g, "");
 
+/**
+ * Postgres refuses a NUL byte in a text column, so an email carrying one could
+ * never be stored and the provider would retry it forever. It draws nothing, so
+ * it is dropped rather than the email refused.
+ */
+const stripNul = (value: string) => value.replaceAll("\u0000", "");
+
+/** The longest Message-ID kept: RFC 5322's line limit (and well under Postgres's index-key limit). */
+export const MESSAGE_ID_MAX_LENGTH = 998;
+/** The most recipients an email may list. */
+export const INBOUND_MAX_RECIPIENTS = 100;
+/** The most References kept: the newest (last-listed) ones, which threading needs. */
+export const INBOUND_MAX_REFERENCES = 100;
+/** Subjects and sender names longer than this are cut, not refused. */
+export const INBOUND_MAX_LINE_LENGTH = 1_000;
+
+const MESSAGE_ID_TOO_LONG = `messageId must be at most ${MESSAGE_ID_MAX_LENGTH} characters`;
+
 const messageIdField = (message: string) =>
   z
     .string({ error: message })
-    .trim()
-    .transform(stripBrackets)
-    .pipe(z.string().min(1, message));
+    .transform((value) => stripBrackets(stripNul(value).trim()))
+    .pipe(z.string().min(1, message).max(MESSAGE_ID_MAX_LENGTH, MESSAGE_ID_TOO_LONG));
+
+/**
+ * A threading header (In-Reply-To, one of References): normalised like a
+ * Message-ID. One too long to be a real Message-ID can't match a stored one,
+ * so it is dropped (undefined) rather than the email refused.
+ */
+const threadIdField = (error: string) =>
+  z
+    .string({ error })
+    .transform((value) => stripBrackets(stripNul(value).trim()))
+    .transform((id) => (id.length > MESSAGE_ID_MAX_LENGTH ? undefined : id));
+
+/** Free text from the email: NUL dropped, trimmed, and cut at INBOUND_MAX_LINE_LENGTH. */
+const lineOf = (value: string) => [...stripNul(value).trim()].slice(0, INBOUND_MAX_LINE_LENGTH).join("");
 
 // Trim and lowercase BEFORE the format check, exactly as createUserSchema does
 // (core/src/users.ts): it is what lets a customer who writes from
@@ -55,8 +86,7 @@ export const inboundEmailSchema = z.object({
       // customer's email, and it would dodge the "unnamed last" ordering.
       name: z
         .string({ error: "from.name must be a string" })
-        .trim()
-        .transform((name) => name || undefined)
+        .transform((name) => lineOf(name) || undefined)
         .optional(),
     },
     { error: "a valid from.email is required" },
@@ -65,28 +95,33 @@ export const inboundEmailSchema = z.object({
     .array(emailField("to must contain only valid email addresses"), {
       error: "to must be a list of email addresses",
     })
-    .min(1, "to must contain at least one address"),
+    .min(1, "to must contain at least one address")
+    .max(INBOUND_MAX_RECIPIENTS, `to must list at most ${INBOUND_MAX_RECIPIENTS} addresses`),
   // An empty or missing subject still makes a ticket; it just has no title.
   subject: z
     .string({ error: "subject must be a string" })
     .optional()
-    .transform((subject) => subject?.trim() || NO_SUBJECT),
-  text: z.string({ error: "text is required" }),
-  html: z.string({ error: "html must be a string" }).optional(),
-  inReplyTo: z
-    .string({ error: "inReplyTo must be a string" })
-    .trim()
-    .transform(stripBrackets)
-    .optional(),
+    .transform((subject) => (subject === undefined ? "" : lineOf(subject)) || NO_SUBJECT),
+  text: z.string({ error: "text is required" }).transform(stripNul),
+  html: z.string({ error: "html must be a string" }).transform(stripNul).optional(),
+  inReplyTo: threadIdField("inReplyTo must be a string").optional(),
+  // Long threads list many ancestors; the newest are last and are what
+  // threading needs, so only those are kept (and over-long ids are dropped).
   references: z
-    .array(
-      z
-        .string({ error: "references must be a list of message ids" })
-        .trim()
-        .transform(stripBrackets),
-      { error: "references must be a list of message ids" },
-    )
-    .default([]),
+    .array(threadIdField("references must be a list of message ids"), {
+      error: "references must be a list of message ids",
+    })
+    .default([])
+    .transform((ids) =>
+      ids.filter((id): id is string => id !== undefined).slice(-INBOUND_MAX_REFERENCES),
+    ),
+  // Whether the provider verified the sender (SPF/DKIM/DMARC). Only an
+  // explicit false changes anything: such an email never joins an existing
+  // ticket (server/src/inbound.ts), as its From may be forged. Providers that
+  // don't report it leave it out.
+  senderAuthenticated: z
+    .boolean({ error: "senderAuthenticated must be true or false" })
+    .optional(),
 });
 
 /** The parsed payload: bracket-free ids, lowercased addresses, a subject. */

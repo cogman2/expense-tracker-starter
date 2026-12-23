@@ -11,7 +11,11 @@ import {
 } from "../constants/tickets";
 import {
   createReplySchema,
+  INBOUND_MAX_LINE_LENGTH,
+  INBOUND_MAX_RECIPIENTS,
+  INBOUND_MAX_REFERENCES,
   inboundEmailSchema,
+  MESSAGE_ID_MAX_LENGTH,
   NO_SUBJECT,
   REPLY_MAX_LENGTH,
   ticketIdParamSchema,
@@ -405,5 +409,83 @@ describe("createReplySchema", () => {
 
   test("rejects a NUL character", () => {
     expect(messageFor({ body: "a\u0000b" })).toBe("reply body cannot contain a NUL character");
+  });
+});
+
+// Bounds that keep one hostile or broken email from being unstorable (and so
+// retried forever by the provider) or from bloating the threading lookup.
+describe("inboundEmailSchema bounds", () => {
+  test("drops NUL bytes from the text, html, subject, name and ids", () => {
+    const parsed = inboundEmailSchema.parse({
+      ...valid,
+      messageId: "<ab\u0000c@mail>",
+      from: { email: "jane@example.com", name: "Ja\u0000ne" },
+      subject: "Hel\u0000lo",
+      text: "a\u0000b",
+      html: "<p>a\u0000b</p>",
+      inReplyTo: "<p\u0000@mail>",
+      references: ["<r\u0000@mail>"],
+    });
+    expect(JSON.stringify(parsed)).not.toContain("\\u0000");
+    expect(parsed).toMatchObject({
+      messageId: "abc@mail",
+      from: { name: "Jane" },
+      subject: "Hello",
+      text: "ab",
+      html: "<p>ab</p>",
+      inReplyTo: "p@mail",
+      references: ["r@mail"],
+    });
+  });
+
+  test("refuses a Message-ID over the limit, and accepts one at it", () => {
+    const at = "a".repeat(MESSAGE_ID_MAX_LENGTH);
+    expect(inboundEmailSchema.parse({ ...valid, messageId: `<${at}>` }).messageId).toBe(at);
+    expect(messageFor({ ...valid, messageId: `${at}a` })).toBe(
+      `messageId must be at most ${MESSAGE_ID_MAX_LENGTH} characters`,
+    );
+  });
+
+  test("drops an over-long In-Reply-To or reference instead of refusing the email", () => {
+    const long = "a".repeat(MESSAGE_ID_MAX_LENGTH + 1);
+    const parsed = inboundEmailSchema.parse({ ...valid, inReplyTo: long, references: [long, "<ok@mail>"] });
+    expect(parsed.inReplyTo).toBeUndefined();
+    expect(parsed.references).toEqual(["ok@mail"]);
+  });
+
+  test("keeps only the newest References", () => {
+    const refs = Array.from({ length: INBOUND_MAX_REFERENCES + 5 }, (_, i) => `r${i}@mail`);
+    const kept = inboundEmailSchema.parse({ ...valid, references: refs }).references;
+    expect(kept).toHaveLength(INBOUND_MAX_REFERENCES);
+    expect(kept.at(-1)).toBe(refs.at(-1));
+    expect(kept[0]).toBe(refs[5]);
+  });
+
+  test("refuses more than the maximum of recipients", () => {
+    const to = Array.from({ length: INBOUND_MAX_RECIPIENTS + 1 }, (_, i) => `u${i}@example.com`);
+    expect(messageFor({ ...valid, to })).toBe(`to must list at most ${INBOUND_MAX_RECIPIENTS} addresses`);
+    expect(inboundEmailSchema.safeParse({ ...valid, to: to.slice(1) }).success).toBe(true);
+  });
+
+  test("cuts an over-long subject and sender name rather than refusing the email", () => {
+    const parsed = inboundEmailSchema.parse({
+      ...valid,
+      subject: "s".repeat(INBOUND_MAX_LINE_LENGTH + 50),
+      from: { email: "jane@example.com", name: "n".repeat(INBOUND_MAX_LINE_LENGTH + 50) },
+    });
+    expect(parsed.subject).toBe("s".repeat(INBOUND_MAX_LINE_LENGTH));
+    expect(parsed.from.name).toBe("n".repeat(INBOUND_MAX_LINE_LENGTH));
+  });
+
+  test("a subject of only NUL bytes or spaces gets the no-subject title", () => {
+    expect(inboundEmailSchema.parse({ ...valid, subject: "\u0000 \u0000" }).subject).toBe(NO_SUBJECT);
+  });
+
+  test("senderAuthenticated is optional, and must be a boolean when given", () => {
+    expect(inboundEmailSchema.parse(valid).senderAuthenticated).toBeUndefined();
+    expect(inboundEmailSchema.parse({ ...valid, senderAuthenticated: false }).senderAuthenticated).toBe(false);
+    expect(messageFor({ ...valid, senderAuthenticated: "yes" })).toBe(
+      "senderAuthenticated must be true or false",
+    );
   });
 });
