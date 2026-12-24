@@ -8,11 +8,13 @@ import {
   MAX_SUBJECT_CHARS,
   POLISH_FAILED_MESSAGE,
   POLISH_MODEL_ID,
+  SIGN_OFF,
   defang,
   openAIBaseURL,
   redactKeys,
   polishPrompt,
   polishReply,
+  signReply,
   type PolishContext,
 } from "./polish-reply";
 
@@ -20,7 +22,11 @@ const CONTEXT: PolishContext = {
   subject: "Can't log in",
   customerName: "Dana",
   latestMessage: "I reset my password but it still fails.",
+  agentName: "Sam Agent",
 };
+
+/** What polishReply answers for a model text: trimmed, then signed by CONTEXT's agent. */
+const signed = (text: string) => `${text}\n\nBest regards,\nSam Agent`;
 
 function answering(text: string) {
   return new MockLanguageModelV4({
@@ -62,10 +68,17 @@ describe("polishReply", () => {
     process.env.OPENAI_API_KEY = savedKey;
   });
 
-  test("answers with the model's text, trimmed", async () => {
+  test("answers with the model's text, trimmed and signed by the agent", async () => {
     expect(await polishReply("try reset pw", CONTEXT, answering("\n Please try resetting it. \n"))).toBe(
-      "Please try resetting it.",
+      signed("Please try resetting it."),
     );
+  });
+
+  test("the agent's name is added by the server, never shown to the model", async () => {
+    const model = answering("ok");
+    await polishReply("try reset pw", CONTEXT, model);
+
+    expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).not.toContain(CONTEXT.agentName);
   });
 
   test("sends the instructions apart from the draft and ticket", async () => {
@@ -108,9 +121,18 @@ describe("polishReply", () => {
     }
   });
 
-  test("an answer of exactly REPLY_MAX_LENGTH characters is accepted", async () => {
-    const text = "é".repeat(REPLY_MAX_LENGTH);
-    expect(await polishReply("draft", CONTEXT, answering(text))).toBe(text);
+  test("an answer that fits with its signature at exactly REPLY_MAX_LENGTH is accepted", async () => {
+    const room = REPLY_MAX_LENGTH - [...signed("")].length;
+    const text = "é".repeat(room);
+    const reply = await polishReply("draft", CONTEXT, answering(text));
+    expect([...reply]).toHaveLength(REPLY_MAX_LENGTH);
+    expect(reply).toBe(signed(text));
+  });
+
+  test("an answer the signature pushes past REPLY_MAX_LENGTH is a 502", async () => {
+    const room = REPLY_MAX_LENGTH - [...signed("")].length;
+    const err = await refusal(polishReply("draft", CONTEXT, answering("é".repeat(room + 1))));
+    expect(err.status).toBe(502);
   });
 
   test("without OPENAI_API_KEY it is a 503", async () => {
@@ -174,7 +196,7 @@ describe("polishReply through the OpenAI provider", () => {
   afterAll(() => server.stop(true));
 
   test("sends gpt-5.4-nano the key, the instructions and the prompt", async () => {
-    expect(await polishReply("try reset pw", CONTEXT)).toBe("Please try resetting it.");
+    expect(await polishReply("try reset pw", CONTEXT)).toBe(signed("Please try resetting it."));
 
     expect(seen).toHaveLength(1);
     const [call] = seen;
@@ -283,5 +305,15 @@ describe("redactKeys", () => {
     );
     expect(redactKeys("key sk-...abcd and sk-****wxyz")).toBe("key sk-*** and sk-***");
     expect(redactKeys("no secrets here")).toBe("no secrets here");
+  });
+});
+
+describe("signReply", () => {
+  test("ends the reply with the sign-off and the agent's name, a blank line apart", () => {
+    expect(signReply("Thanks for waiting.", "Sam Agent")).toBe(`Thanks for waiting.\n\n${SIGN_OFF}\nSam Agent`);
+  });
+
+  test("keeps the name to one line and trims the text", () => {
+    expect(signReply("  Hi.\n", " Sam\n\tAgent  ")).toBe(`Hi.\n\n${SIGN_OFF}\nSam Agent`);
   });
 });

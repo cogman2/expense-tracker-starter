@@ -238,6 +238,7 @@ ticketsRouter.post<{ id: string }, PolishReplyResponse>(
       subject: ticket.subject,
       customerName: ticket.customer.name,
       latestMessage: ticket.messages[0]?.bodyText ?? null,
+      agentName: req.auth!.user.name,
     });
     sendJson(res, { body: polished });
   },

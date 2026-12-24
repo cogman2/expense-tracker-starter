@@ -11,6 +11,9 @@ import { POLISHED_PREFIX, POLISH_FAIL_MARKER } from "./openai-env";
 // Each user is limited to 20 polishes a minute and specs run in parallel, so keep
 // the calls per user low (agent: 7, admin: 1).
 
+/** What the server answers for a draft the fake model polished: signed by the agent. */
+const signedByAgent = (text: string) => `${text}\n\nBest regards,\n${AGENT.name}`;
+
 function postPolish(id: string | number, body: unknown, cookie?: string) {
   return fetch(`${SERVER_URL}/api/tickets/${id}/replies/polish`, {
     method: "POST",
@@ -53,13 +56,13 @@ test.describe("POST /api/tickets/:id/replies/polish", () => {
     expect(await res.json()).toEqual({ error: "ticket not found" });
   });
 
-  test("answers with the polished, trimmed draft and stores nothing", async () => {
+  test("answers with the polished, trimmed draft signed by the agent, and stores nothing", async () => {
     const cookie = await agentCookie();
     const { ticketId } = await createTicket();
     const res = await postPolish(ticketId, { body: "  pls reset ur password  \n" }, cookie);
     expect(res.status).toBe(200);
     const answer = (await res.json()) as PolishReplyResponse;
-    expect(answer).toEqual({ body: `${POLISHED_PREFIX}pls reset ur password` });
+    expect(answer).toEqual({ body: signedByAgent(`${POLISHED_PREFIX}pls reset ur password`) });
     expect(await getReplies(ticketId, cookie)).toEqual([]);
   });
 
@@ -77,7 +80,7 @@ test.describe("polishing from the ticket page", () => {
   test("an agent polishes a draft, then sends the polished text as the reply", async ({ page }) => {
     const { ticketId } = await createTicket();
     const draft = `pls reset ur password ${ticketId}`;
-    const polished = `${POLISHED_PREFIX}${draft}`;
+    const polished = signedByAgent(`${POLISHED_PREFIX}${draft}`);
 
     await loginAndWaitForHome(page, AGENT.email, AGENT.password);
     await page.goto(`/tickets/${ticketId}`);

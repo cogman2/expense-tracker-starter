@@ -39,7 +39,7 @@ export default async function globalSetup(_config: FullConfig) {
   run("bun run prisma/seed.ts", {
     SEED_USER_EMAIL: "agent@example.com",
     SEED_USER_PASSWORD: "password123",
-    SEED_USER_NAME: "Agent",
+    SEED_USER_NAME: "TestAgent",
     SEED_USER_ROLE: Role.agent,
   });
 }

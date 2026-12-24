@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 // Seeded accounts (see e2e/global-setup.ts). Both use the same password.
 export const ADMIN = { email: "admin@example.com", password: "password123", name: "Admin" };
-export const AGENT = { email: "agent@example.com", password: "password123", name: "Agent" };
+export const AGENT = { email: "agent@example.com", password: "password123", name: "TestAgent" };
 
 /**
  * Fills and submits the login form. Does not assert on the outcome — callers
