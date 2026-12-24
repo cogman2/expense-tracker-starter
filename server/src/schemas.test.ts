@@ -3,7 +3,7 @@ import { createReplySchema, createUserSchema, ticketIdParamSchema } from "core";
 import { HttpError } from "./http-error";
 import { firstIssueMessage, parseBody, parseOrThrow } from "./schemas";
 
-// The schema's own rules are covered in core/src/users.test.ts. What matters here
+// The schema's own rules are covered in core/src/schemas/users.test.ts. What matters here
 // is the translation from a ZodError to the one message a 400 carries.
 describe("firstIssueMessage", () => {
   test("returns the first issue's message", () => {

@@ -34,10 +34,11 @@ both the client and the server.** Never restate the same rules on both sides —
 duplication is what the package exists to prevent. In practice:
 
 - **`core/src/*.ts`** owns the schema, its messages, and the types inferred from it
-  (`createUserSchema`, `CreateUserInput`, `ROLES` in `core/src/users.ts`). Word the
+  (`createUserSchema` and `CreateUserInput` in `core/src/schemas/users.ts`,
+  `ROLES` in `core/src/constants/users.ts`). Word the
   messages for the API, since the server returns them verbatim and the form shows
   the same strings. Unit-test the rules next to the schema
-  (`core/src/users.test.ts`) — no database or DOM needed.
+  (`core/src/schemas/users.test.ts`) — no database or DOM needed.
 - **Server (the authority)** — routes live in `server/src/routes/` (one module per
   resource, an `express.Router` mounted by `server/src/index.ts`, which keeps only
   the wiring and the `/health` + `/ready` ops endpoints). They parse with
@@ -68,13 +69,13 @@ duplication is what the package exists to prevent. In practice:
   either side fails typecheck. The client still casts responses rather than
   parsing them: a deliberate limit.
 - The 400 messages are part of the API: `e2e/user-creation.spec.ts` asserts their
-  wording and `core/src/users.test.ts` pins the parsing rules, so changing a
+  wording and `core/src/schemas/users.test.ts` pins the parsing rules, so changing a
   message means updating both.
 
 ## Roles
 
 Never write a role as a string literal (`"admin"`, `"agent"`) — in source or in
-tests. Use what `core/src/users.ts` exports:
+tests. Use what `core/src/constants/users.ts` exports:
 
 - **`Role.admin` / `Role.agent`** — when code means one particular role
   (comparisons, defaults, test fixtures).
@@ -93,7 +94,7 @@ The repo has three kinds of tests:
 
 - **Core / server unit tests** — `bun test` inside `core/` or `server/` (or
   `bun run --filter core test` / `--filter server test`) covers pure logic: the
-  shared schemas in `core/src/users.test.ts`, the server's error mapping in
+  shared schemas in `core/src/schemas/users.test.ts`, the server's error mapping in
   `server/src/schemas.test.ts`. No database needed.
 - **Component / unit tests** — `bun test`, run in the client workspace with
   happy-dom preloaded (`client/bunfig.toml`). Specs are `client/src/*.test.tsx`

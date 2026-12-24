@@ -429,7 +429,7 @@ describe("edit user row", () => {
     await user.type(field("Email"), "not-an-email");
     await user.click(screen.getByRole("button", { name: "Save Ada Admin" }));
 
-    // The message is the shared schema's, worded for the API (core/src/users.ts).
+    // The message is the shared schema's, worded for the API (core/src/schemas/users.ts).
     expect(
       await screen.findByText("a valid email is required"),
     ).toBeInTheDocument();

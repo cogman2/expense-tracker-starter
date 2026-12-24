@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Role, ROLES } from "../constants/users";
 import {
-  canDeleteUser,
   createUserSchema,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
-  Role,
-  ROLES,
   updateUserSchema,
 } from "./users";
 
@@ -154,15 +152,5 @@ describe("updateUserSchema", () => {
     expect(badRole.success || badRole.error.issues[0]!.message).toBe(
       `role must be one of ${ROLES.join(", ")}`,
     );
-  });
-});
-
-describe("canDeleteUser", () => {
-  test("agents can be deleted", () => {
-    expect(canDeleteUser({ role: Role.agent })).toBe(true);
-  });
-
-  test("admins cannot be deleted", () => {
-    expect(canDeleteUser({ role: Role.admin })).toBe(false);
   });
 });

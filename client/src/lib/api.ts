@@ -83,7 +83,7 @@ export interface UserRow {
 }
 
 // The user payloads are defined once, in the package both sides import
-// (core/src/users.ts), so this module cannot describe a body the server rejects.
+// (core/src/schemas/users.ts), so this module cannot describe a body the server rejects.
 // Re-exported because callers (UsersPage, the specs) import them from here.
 export type { CreateUserInput, UpdateUserInput };
 

@@ -48,7 +48,7 @@ usersRouter.get("/api/users", requireAuth, requireAdmin, async (_req, res) => {
 // prisma/seed.ts. requireAdmin enforces the authorization server-side — the
 // client route guard is UX only.
 usersRouter.post("/api/users", requireAuth, requireAdmin, async (req, res) => {
-  // One schema shared with the client's form (core/src/users.ts). It trims the
+  // One schema shared with the client's form (core/src/schemas/users.ts). It trims the
   // name, lowercases the email and narrows the role, so everything below works
   // with clean values.
   const user = await createCredentialUser(parseBody(createUserSchema, req.body));
@@ -61,7 +61,7 @@ usersRouter.post("/api/users", requireAuth, requireAdmin, async (req, res) => {
 // the work goes through Better Auth's internal adapter rather than Prisma
 // directly, so anything Better Auth maintains alongside the row stays consistent.
 usersRouter.patch<{ id: string }>("/api/users/:id", requireAuth, requireAdmin, async (req, res) => {
-  // Same schema the client's row editor validates against (core/src/users.ts).
+  // Same schema the client's row editor validates against (core/src/schemas/users.ts).
   const input = parseBody(updateUserSchema, req.body);
 
   const target = await findActiveUserOr404(req.params.id);

@@ -10,7 +10,7 @@ export type TicketStatusValue = (typeof TICKET_STATUSES)[number];
 /**
  * The statuses by name, so code that means one particular status says
  * `TicketStatus.open` rather than repeating the string. The `satisfies` clause
- * keeps it exhaustive and exact, as with `Role` in ../users.ts.
+ * keeps it exhaustive and exact, as with `Role` in ./users.ts.
  */
 export const TicketStatus = {
   open: "open",

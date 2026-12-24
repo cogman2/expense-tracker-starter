@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { USER_ID_PATTERN } from "../users";
+import { USER_ID_PATTERN } from "./users";
 import {
   SORT_ORDERS,
   SortOrder,
@@ -60,7 +60,7 @@ const threadIdField = (error: string) =>
 const lineOf = (value: string) => [...stripNul(value).trim()].slice(0, INBOUND_MAX_LINE_LENGTH).join("");
 
 // Trim and lowercase BEFORE the format check, exactly as createUserSchema does
-// (core/src/users.ts): it is what lets a customer who writes from
+// (core/src/schemas/users.ts): it is what lets a customer who writes from
 // Jane@Example.com and later jane@example.com stay one customer.
 const emailField = (message: string) =>
   z.string({ error: message }).trim().toLowerCase().pipe(z.email(message));
@@ -216,7 +216,7 @@ const EMPTY_UPDATE_MESSAGE = `provide at least one of: ${UPDATE_FIELDS.join(", "
  * least one field must be present, so an empty body is an error, not a no-op.
  *
  * The server also checks an assigneeId names an active user; that needs the
- * database. Anything that can't be a user id (USER_ID_PATTERN, ../users.ts) is
+ * database. Anything that can't be a user id (USER_ID_PATTERN, ./users.ts) is
  * refused here. Field order is the precedence a multiply-invalid body gets.
  */
 export const updateTicketSchema = z

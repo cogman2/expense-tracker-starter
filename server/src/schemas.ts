@@ -1,5 +1,5 @@
 // Server-side validation glue. The schemas themselves live in the core package
-// (core/src/users.ts) so the client's forms and this server parse against one
+// (core/src/schemas/users.ts) so the client's forms and this server parse against one
 // definition; what stays here is how a failed parse becomes an HTTP response, and
 // the guard that keeps core's role union tied to the database's.
 import type { z } from "zod";

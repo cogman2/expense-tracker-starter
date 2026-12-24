@@ -1,13 +1,5 @@
 import { z } from "zod";
-
-/**
- * The roles a staff account can hold. The single source of truth for both the
- * client's role picker and the server's column: server/src/schemas.ts asserts at
- * compile time that this matches Prisma's Role enum.
- */
-export const ROLES = ["admin", "agent"] as const;
-
-export type UserRole = (typeof ROLES)[number];
+import { ROLES } from "../constants/users";
 
 /**
  * What any user id looks like: at least one character and no control
@@ -17,16 +9,6 @@ export type UserRole = (typeof ROLES)[number];
  */
 export const USER_ID_PATTERN = /^\P{Cc}+$/u;
 
-/**
- * The roles by name, so code that means one particular role says `Role.admin`
- * rather than repeating the string. The `satisfies` clause keeps it exhaustive
- * and exact: a role added to ROLES fails to compile here until it is listed.
- */
-export const Role = {
-  admin: "admin",
-  agent: "agent",
-} as const satisfies { [R in UserRole]: R };
-
 export const MIN_PASSWORD_LENGTH = 8;
 /**
  * The longest password accepted. Better Auth refuses longer ones at sign-in, so
@@ -34,15 +16,6 @@ export const MIN_PASSWORD_LENGTH = 8;
  * number to Better Auth (server/src/auth.ts) so the two can't drift apart.
  */
 export const MAX_PASSWORD_LENGTH = 128;
-
-/**
- * Whether a user may be soft-deleted. Admin accounts never can — which also
- * rules out an admin deleting themselves. The server enforces this on
- * DELETE /api/users/:id; the client uses it only to hide the delete button.
- */
-export function canDeleteUser(user: { role: UserRole }): boolean {
-  return user.role !== Role.admin;
-}
 
 /**
  * The POST /api/users payload, used by the server to validate the request and by

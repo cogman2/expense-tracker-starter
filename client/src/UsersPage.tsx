@@ -8,7 +8,7 @@ import {
 import { useForm } from "react-hook-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
-// Shared with the server, which validates the same payload (core/src/users.ts).
+// Shared with the server, which validates the same payload (core/src/schemas/users.ts).
 import {
   canDeleteUser,
   createUserSchema,
@@ -140,7 +140,7 @@ function UsersTableSkeleton() {
 const SELECT_CLASS =
   "h-9 rounded-md border border-input bg-transparent text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
-// Both pickers derive their options from ROLES (core/src/users.ts), so neither
+// Both pickers derive their options from ROLES (core/src/constants/users.ts), so neither
 // can offer a role the server's schema would reject.
 function RoleOptions() {
   return (
@@ -559,7 +559,7 @@ export function UsersPage() {
                         >
                           <Pencil />
                         </Button>
-                        {/* Same rule the server enforces (core/src/users.ts);
+                        {/* Same rule the server enforces (core/src/constants/users.ts);
                             this just keeps the dead end off screen. */}
                         {canDeleteUser(u) && (
                           <Button
