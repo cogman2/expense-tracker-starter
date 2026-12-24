@@ -7,9 +7,12 @@ import {
   MAX_OUTPUT_TOKENS,
   MAX_SUBJECT_CHARS,
   POLISH_FAILED_MESSAGE,
+  GREETING_FALLBACK,
   POLISH_MODEL_ID,
   SIGN_OFF,
   defang,
+  firstNameOf,
+  frameReply,
   openAIBaseURL,
   redactKeys,
   polishPrompt,
@@ -25,8 +28,8 @@ const CONTEXT: PolishContext = {
   agentName: "Sam Agent",
 };
 
-/** What polishReply answers for a model text: trimmed, then signed by CONTEXT's agent. */
-const signed = (text: string) => `${text}\n\nBest regards,\nSam Agent`;
+/** What polishReply answers for a model text: greeted to CONTEXT's customer, signed by its agent. */
+const signed = (text: string) => `Hi Dana,\n\n${text}\n\nBest regards,\nSam Agent`;
 
 function answering(text: string) {
   return new MockLanguageModelV4({
@@ -68,17 +71,19 @@ describe("polishReply", () => {
     process.env.OPENAI_API_KEY = savedKey;
   });
 
-  test("answers with the model's text, trimmed and signed by the agent", async () => {
+  test("answers with the model's text, trimmed, greeting the customer and signed by the agent", async () => {
     expect(await polishReply("try reset pw", CONTEXT, answering("\n Please try resetting it. \n"))).toBe(
       signed("Please try resetting it."),
     );
   });
 
-  test("the agent's name is added by the server, never shown to the model", async () => {
+  test("the customer's and agent's names are added by the server, never shown to the model", async () => {
     const model = answering("ok");
     await polishReply("try reset pw", CONTEXT, model);
 
-    expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).not.toContain(CONTEXT.agentName);
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt);
+    expect(prompt).not.toContain(CONTEXT.agentName);
+    expect(prompt).not.toContain(CONTEXT.customerName!);
   });
 
   test("sends the instructions apart from the draft and ticket", async () => {
@@ -315,5 +320,42 @@ describe("signReply", () => {
 
   test("keeps the name to one line and trims the text", () => {
     expect(signReply("  Hi.\n", " Sam\n\tAgent  ")).toBe(`Hi.\n\n${SIGN_OFF}\nSam Agent`);
+  });
+});
+
+describe("firstNameOf", () => {
+  test("greets by the first name, as the customer wrote it", () => {
+    const cases: [string | null, string | null][] = [
+      ["Priya Shah", "Priya"],
+      ["  Priya\t Shah  ", "Priya"],
+      ["Shah, Priya", "Priya"],
+      ["Shah,", "Shah"],
+      ['"Priya Shah"', "Priya"],
+      ["‘Priya’", "Priya"],
+      ["Priya.", "Priya"],
+      ["Mary-Jane O'Neil", "Mary-Jane"],
+      ["PRIYA SHAH", "PRIYA"],
+      ["José García", "José"],
+    ];
+    for (const [name, first] of cases) expect(firstNameOf(name), String(name)).toBe(first);
+  });
+
+  test("is null when there is no usable name", () => {
+    const cases = [null, "", "   ", '""', "priya@example.com", "x".repeat(41), ", ."];
+    for (const name of cases) expect(firstNameOf(name), String(name)).toBeNull();
+  });
+});
+
+describe("frameReply", () => {
+  test("greets the customer above the text and signs it below", () => {
+    expect(frameReply(" Your refund is on its way. \n", { customerName: "Priya Shah", agentName: "Sam" })).toBe(
+      `Hi Priya,\n\nYour refund is on its way.\n\n${SIGN_OFF}\nSam`,
+    );
+  });
+
+  test("without a usable customer name it greets them as 'there'", () => {
+    expect(frameReply("Done.", { customerName: null, agentName: "Sam" })).toBe(
+      `Hi ${GREETING_FALLBACK},\n\nDone.\n\n${SIGN_OFF}\nSam`,
+    );
   });
 });

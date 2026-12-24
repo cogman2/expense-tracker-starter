@@ -11,8 +11,12 @@ import { POLISHED_PREFIX, POLISH_FAIL_MARKER } from "./openai-env";
 // Each user is limited to 20 polishes a minute and specs run in parallel, so keep
 // the calls per user low (agent: 7, admin: 1).
 
-/** What the server answers for a draft the fake model polished: signed by the agent. */
-const signedByAgent = (text: string) => `${text}\n\nBest regards,\n${AGENT.name}`;
+/**
+ * What the server answers for a draft the fake model polished: greeting the
+ * customer by first name (createTicket's sender is "Test Customer") and signed
+ * by the agent.
+ */
+const signedByAgent = (text: string) => `Hi Test,\n\n${text}\n\nBest regards,\n${AGENT.name}`;
 
 function postPolish(id: string | number, body: unknown, cookie?: string) {
   return fetch(`${SERVER_URL}/api/tickets/${id}/replies/polish`, {
@@ -56,7 +60,7 @@ test.describe("POST /api/tickets/:id/replies/polish", () => {
     expect(await res.json()).toEqual({ error: "ticket not found" });
   });
 
-  test("answers with the polished, trimmed draft signed by the agent, and stores nothing", async () => {
+  test("answers with the polished, trimmed draft, greeted and signed, and stores nothing", async () => {
     const cookie = await agentCookie();
     const { ticketId } = await createTicket();
     const res = await postPolish(ticketId, { body: "  pls reset ur password  \n" }, cookie);
