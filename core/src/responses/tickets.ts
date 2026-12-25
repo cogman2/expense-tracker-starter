@@ -99,3 +99,12 @@ export interface CreateReplyResponse {
 export interface PolishReplyResponse {
   body: string;
 }
+
+/**
+ * POST /api/tickets/:id/summary: a few plain-text bullet points ("- …", one per
+ * line) summarizing the ticket and its whole conversation. Generated afresh on
+ * every call; nothing is stored.
+ */
+export interface TicketSummaryResponse {
+  summary: string;
+}

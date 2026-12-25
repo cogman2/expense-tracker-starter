@@ -258,8 +258,11 @@ const REPLY_REQUIRED_MESSAGE = "reply body is required";
  */
 const INVISIBLE = /[\s\p{Cf}\p{Mn}\p{Me}ᅟᅠㅤﾠ⠀]/gu;
 
-/** Whether the text has at least one character that shows on screen. */
-const hasVisibleText = (text: string) => text.replace(INVISIBLE, "").length > 0;
+/**
+ * Whether the text has at least one character that shows on screen. Also used
+ * by the server to check model answers (server/src/summarize-ticket.ts).
+ */
+export const hasVisibleText = (text: string) => text.replace(INVISIBLE, "").length > 0;
 
 /**
  * The length in characters as a person counts them — Unicode code points, so an

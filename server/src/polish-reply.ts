@@ -1,10 +1,9 @@
-import { APICallError, generateText, type LanguageModel } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
+import type { LanguageModel } from "ai";
 import { createReplySchema } from "core";
-import { HttpError } from "./http-error";
+import { AI_MODEL_ID, MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, openAIModel, runModel } from "./ai-model";
 
 /** The model the Polish button uses (POST /api/tickets/:id/replies/polish). */
-export const POLISH_MODEL_ID = "gpt-5.4-nano";
+export const POLISH_MODEL_ID = AI_MODEL_ID;
 
 /** Background the model gets with the draft, from the ticket being answered. */
 export interface PolishContext {
@@ -33,19 +32,12 @@ const INSTRUCTIONS = [
 ].join(" ");
 
 /**
- * The most of the customer's email, and of the subject, the model is shown. An
- * inbound email may be megabytes (the webhook takes 5 MB), which sent whole
+ * The most of the customer's email the model is shown (the subject's limit,
+ * MAX_SUBJECT_CHARS, is shared: ./ai-model.ts). An inbound email may be megabytes (the webhook takes 5 MB), which sent whole
  * would cost a lot per click or overflow the model's context; the reply being
  * polished is already capped by createReplySchema.
  */
 export const MAX_MESSAGE_CHARS = 8_000;
-export const MAX_SUBJECT_CHARS = 300;
-
-/** The first `max` characters (code points) of `text`, marked when cut. */
-function clip(text: string, max: number): string {
-  const chars = [...text];
-  return chars.length <= max ? text : `${chars.slice(0, max).join("")}\n[…truncated]`;
-}
 
 /**
  * Breaks any <customer_message> / <draft> tag inside untrusted text (a zero-width
@@ -53,7 +45,7 @@ function clip(text: string, max: number): string {
  * as the draft or as instructions.
  */
 export function defang(text: string): string {
-  return text.replace(/<(\/?)(customer_message|draft)/gi, "<​$1$2");
+  return defangTags(text, ["customer_message", "draft"]);
 }
 
 /** The draft and its ticket, laid out for the model; the customer's text is marked as data. */
@@ -70,17 +62,6 @@ export function polishPrompt(draft: string, context: PolishContext): string {
     defang(draft),
     "</draft>",
   ].join("\n");
-}
-
-/**
- * Where the model is called. Pinned in production, so a stray OPENAI_BASE_URL
- * can't send the key and customer emails elsewhere; elsewhere the variable is
- * honoured (the e2e suite points it at e2e/fake-openai.ts), else OpenAI.
- */
-export function openAIBaseURL(): string {
-  const OPENAI = "https://api.openai.com/v1";
-  if (process.env.NODE_ENV === "production") return OPENAI;
-  return process.env.OPENAI_BASE_URL?.trim() || OPENAI;
 }
 
 /** The closing line every polished reply ends with, above the agent's name. */
@@ -136,27 +117,11 @@ export function frameReply(
 /** The most the model may write, reasoning included: a cost ceiling per click. */
 export const MAX_OUTPUT_TOKENS = 4_000;
 
-/** Masks anything shaped like an API key (OpenAI's errors quote key fragments). */
-export function redactKeys(text: string): string {
-  // Ends on a key character, so a sentence's closing "." is kept.
-  return text.replace(/sk-[\w*.-]*[\w*]/g, "sk-***");
-}
-
-/** gpt-5.4-nano through the AI SDK, or a 503 while the server has no OPENAI_API_KEY. */
-function defaultModel(): LanguageModel {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) throw new HttpError(503, "reply polishing is not configured");
-  return createOpenAI({ apiKey, baseURL: openAIBaseURL() })(POLISH_MODEL_ID);
-}
-
 /** What the agent sees whenever the model can't give a usable answer. */
 export const POLISH_FAILED_MESSAGE = "could not polish the reply, try again";
 
-/** Logs why polishing failed (for us) and returns the 502 to throw (for the agent). */
-function polishFailed(reason: string): HttpError {
-  console.error(reason);
-  return new HttpError(502, POLISH_FAILED_MESSAGE);
-}
+/** gpt-5.4-nano, or a 503 while the server has no OPENAI_API_KEY. */
+const defaultModel = () => openAIModel("reply polishing is not configured");
 
 /**
  * Rewrites a draft reply and returns the result; nothing is stored. A failed
@@ -169,27 +134,13 @@ export async function polishReply(
   context: PolishContext,
   model: LanguageModel = defaultModel(),
 ): Promise<string> {
-  let text: string;
-  try {
-    ({ text } = await generateText({
-      model,
-      instructions: INSTRUCTIONS,
-      prompt: polishPrompt(draft, context),
-      maxRetries: 1,
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
-      abortSignal: AbortSignal.timeout(30_000),
-      // Don't keep the customer's email and the draft on the OpenAI account:
-      // the Responses API stores responses unless told not to.
-      providerOptions: { openai: { store: false } },
-    }));
-  } catch (err) {
-    // Status and message only: the whole error carries the request body (the
-    // customer's email and the draft) and the response headers (the OpenAI
-    // organization and project ids, cookies).
-    const status = APICallError.isInstance(err) ? err.statusCode : undefined;
-    const message = redactKeys(err instanceof Error ? err.message : String(err));
-    throw polishFailed(`reply polish failed (${status ?? "no response"}): ${message}`);
-  }
+  const text = await runModel({
+    model,
+    instructions: INSTRUCTIONS,
+    prompt: polishPrompt(draft, context),
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    failure: { label: "reply polish", message: POLISH_FAILED_MESSAGE },
+  });
   // The answer must be a reply the agent could send: the same rules as
   // POST /replies (trimmed, visible text, no NUL, at most REPLY_MAX_LENGTH).
   // Otherwise the box would fill with something Send then refuses, or that
@@ -201,7 +152,10 @@ export async function polishReply(
     ? createReplySchema.safeParse({ body: frameReply(answer.data.body, context) })
     : answer;
   if (!parsed.success) {
-    throw polishFailed(`reply polish returned an unsendable reply: ${parsed.error.issues[0]?.message}`);
+    throw aiFailed(
+      `reply polish returned an unsendable reply: ${parsed.error.issues[0]?.message}`,
+      POLISH_FAILED_MESSAGE,
+    );
   }
   return parsed.data.body;
 }

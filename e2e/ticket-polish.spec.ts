@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
-import type { PolishReplyResponse, TicketDetailResponse, TicketReply } from "core";
-import { SERVER_URL, agentCookie } from "./api-helpers";
+import type { PolishReplyResponse } from "core";
+import { SERVER_URL, agentCookie, getReplies } from "./api-helpers";
 import { AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { createTicket } from "./inbound-helpers";
-import { POLISHED_PREFIX, POLISH_FAIL_MARKER } from "./openai-env";
+import { POLISHED_PREFIX, FAKE_MODEL_FAIL_MARKER } from "./openai-env";
 
 // POST /api/tickets/:id/replies/polish against the real stack, with the model
 // replaced by e2e/fake-openai.ts. Button states and draft storage are covered by
@@ -24,13 +24,6 @@ function postPolish(id: string | number, body: unknown, cookie?: string) {
     headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
     body: JSON.stringify(body),
   });
-}
-
-async function getReplies(ticketId: number, cookie: string): Promise<TicketReply[]> {
-  const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
-  expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as TicketDetailResponse;
-  return ticket.replies;
 }
 
 test.describe("POST /api/tickets/:id/replies/polish", () => {
@@ -65,6 +58,9 @@ test.describe("POST /api/tickets/:id/replies/polish", () => {
     const { ticketId } = await createTicket();
     const res = await postPolish(ticketId, { body: "  pls reset ur password  \n" }, cookie);
     expect(res.status).toBe(200);
+    // The per-user limiter is mounted on this route (its rules are unit-tested in
+    // server/src/rate-limit.test.ts): it marks every answer it lets through.
+    expect(res.headers.get("ratelimit-policy")).toContain("20");
     const answer = (await res.json()) as PolishReplyResponse;
     expect(answer).toEqual({ body: signedByAgent(`${POLISHED_PREFIX}pls reset ur password`) });
     expect(await getReplies(ticketId, cookie)).toEqual([]);
@@ -73,7 +69,7 @@ test.describe("POST /api/tickets/:id/replies/polish", () => {
   test("is 502 when the model fails", async () => {
     const cookie = await agentCookie();
     const { ticketId } = await createTicket();
-    const res = await postPolish(ticketId, { body: `draft ${POLISH_FAIL_MARKER}` }, cookie);
+    const res = await postPolish(ticketId, { body: `draft ${FAKE_MODEL_FAIL_MARKER}` }, cookie);
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "could not polish the reply, try again" });
     expect(await getReplies(ticketId, cookie)).toEqual([]);

@@ -13,6 +13,7 @@ import {
   type PolishReplyResponse,
   type TicketDetailResponse,
   type TicketPage,
+  type TicketSummaryResponse,
   type TicketUpdateResponse,
 } from "core";
 import { prisma } from "../db";
@@ -24,8 +25,10 @@ import { parseBody, parseOrThrow } from "../schemas";
 import { activeFilters, ticketWhere } from "../ticket-filters";
 import { ticketOrderBy } from "../ticket-sort";
 import { sendJson } from "../send-json";
+import { emailText } from "../ai-model";
 import { polishReply } from "../polish-reply";
-import { polishRateLimiter } from "../rate-limit";
+import { polishRateLimiter, summarizeRateLimiter } from "../rate-limit";
+import { summarizeTicket } from "../summarize-ticket";
 
 export const ticketsRouter = express.Router();
 
@@ -231,15 +234,44 @@ ticketsRouter.post<{ id: string }, PolishReplyResponse>(
     const ticket = await findTicketOr404(id, {
       subject: true,
       customer: { select: { name: true } },
-      messages: { orderBy: { receivedAt: "desc" }, take: 1, select: { bodyText: true } },
+      messages: { orderBy: { receivedAt: "desc" }, take: 1, select: { bodyText: true, bodyHtml: true } },
     });
 
     const polished = await polishReply(body, {
       subject: ticket.subject,
       customerName: ticket.customer.name,
-      latestMessage: ticket.messages[0]?.bodyText ?? null,
+      latestMessage: ticket.messages[0] ? emailText(ticket.messages[0].bodyText, ticket.messages[0].bodyHtml) : null,
       agentName: req.auth!.user.name,
     });
     sendJson(res, { body: polished });
+  },
+);
+
+// Summarizes the ticket and its whole conversation, customer emails and staff
+// replies, with the model (../summarize-ticket.ts). A POST, though it changes
+// nothing: each call is a fresh, paid generation that must never be cached or
+// prefetched, and nothing is stored. Same guard as reading the ticket;
+// rate-limited per user like Polish.
+ticketsRouter.post<{ id: string }, TicketSummaryResponse>(
+  "/api/tickets/:id/summary",
+  requireAuth,
+  summarizeRateLimiter,
+  async (req, res) => {
+    const id = parseOrThrow(ticketIdParamSchema, req.params.id);
+
+    const ticket = await findTicketOr404(id, {
+      subject: true,
+      customer: { select: { name: true, email: true } },
+      messages: {
+        orderBy: { receivedAt: "asc" },
+        select: { fromName: true, fromEmail: true, bodyText: true, bodyHtml: true, receivedAt: true },
+      },
+      replies: {
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { author: { select: { name: true } }, body: true, createdAt: true },
+      },
+    });
+
+    sendJson(res, { summary: await summarizeTicket(ticket) });
   },
 );

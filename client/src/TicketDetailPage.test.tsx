@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import {
   REPLY_MAX_LENGTH,
   Role,
@@ -14,7 +14,7 @@ import {
   type UpdateTicketInput,
 } from "core";
 import { renderWithQuery } from "./testRender";
-import { authClientMock, comesBefore, setSession } from "./testUtils";
+import { authClientMock, comesBefore, createTestQueryClient, setSession } from "./testUtils";
 import { fakeHttp, httpCalls, restoreHttp, type FakeResponse } from "./testHttp";
 import { SESSION_EXPIRED_MESSAGE } from "./lib/api";
 import { loadDraft, replyDraftKey } from "./lib/drafts";
@@ -79,6 +79,8 @@ let respondUpdate: (body: UpdateTicketInput) => FakeResponse | Promise<FakeRespo
 let respondReply: (body: CreateReplyInput) => FakeResponse | Promise<FakeResponse>;
 /** Answers POST /api/tickets/:id/replies/polish, given the body sent. */
 let respondPolish: (body: CreateReplyInput) => FakeResponse | Promise<FakeResponse>;
+/** Answers POST /api/tickets/:id/summary. */
+let respondSummary: () => FakeResponse | Promise<FakeResponse>;
 
 /** What the real server answers a PATCH with: the ticket's editable fields, as saved. */
 function saved(body: UpdateTicketInput, ticket: TicketDetail = detail()): FakeResponse {
@@ -106,7 +108,9 @@ beforeEach(() => {
   respondUpdate = (body) => saved(body);
   respondReply = (body) => ({ status: 201, data: { reply: replyFrom(body) } });
   respondPolish = (body) => ({ status: 200, data: { body: `Polished: ${body.body.trim()}` } });
+  respondSummary = () => ({ status: 200, data: { summary: "- Jane can't log in." } });
   fakeHttp((config) => {
+    if (config.method === "post" && config.url?.endsWith("/summary")) return respondSummary();
     if (config.method === "patch") return respondUpdate(JSON.parse(config.data));
     if (config.method === "post" && config.url?.endsWith("/replies/polish")) {
       return respondPolish(JSON.parse(config.data));
@@ -836,6 +840,152 @@ describe("TicketDetailPage polish", () => {
     respondPolish = (body) => ({ status: 200, data: { body: `Better ${body.body}` } });
     await user.click(await polishButton());
     await waitFor(async () => expect(await replyBox()).toHaveValue("Better draft"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("TicketDetailPage summary", () => {
+  const summarizeButton = () => screen.findByRole("button", { name: "Summarize" });
+  const summary = () => screen.findByRole("region", { name: "Summary" });
+  const summaryCalls = () =>
+    httpCalls()
+      .filter((call) => call.url?.endsWith("/summary"))
+      .map((call) => [call.method, call.url]);
+
+  test("sits below the messages and above the replies, with the sparkles icon", async () => {
+    renderAt();
+    const button = await summarizeButton();
+    const messages = await screen.findByRole("list", { name: "Messages" });
+    const repliesHeading = await screen.findByRole("heading", { name: "Replies" });
+
+    expect(comesBefore(messages, button)).toBe(true);
+    expect(comesBefore(button, repliesHeading)).toBe(true);
+    expect(button.querySelector("svg.lucide-sparkles")).not.toBeNull();
+  });
+
+  test("asks for nothing until clicked", async () => {
+    renderAt();
+    await summarizeButton();
+    expect(summaryCalls()).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
+  });
+
+  test("shows the summary for this ticket when clicked", async () => {
+    const user = userEvent.setup();
+    renderAt();
+
+    await user.click(await summarizeButton());
+
+    expect(await summary()).toHaveTextContent("- Jane can't log in.");
+    expect(summaryCalls()).toEqual([["post", "/api/tickets/42/summary"]]);
+  });
+
+  test("every click generates a new summary, which replaces the last", async () => {
+    const user = userEvent.setup();
+    let n = 0;
+    respondSummary = () => ({ status: 200, data: { summary: `- Summary number ${++n}.` } });
+    renderAt();
+
+    await user.click(await summarizeButton());
+    expect(await summary()).toHaveTextContent("- Summary number 1.");
+    await user.click(await summarizeButton());
+
+    await waitFor(async () => expect(await summary()).toHaveTextContent("- Summary number 2."));
+    expect(await summary()).not.toHaveTextContent("number 1");
+    expect(summaryCalls()).toHaveLength(2);
+  });
+
+  test("is disabled while summarizing, and keeps the last summary on screen, marked busy", async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await user.click(await summarizeButton());
+    expect(await summary()).toHaveTextContent("- Jane can't log in.");
+
+    respondSummary = () => ({ status: 200, pending: true });
+    await user.click(await summarizeButton());
+
+    expect(await screen.findByRole("button", { name: "Summarizing…" })).toBeDisabled();
+    expect(await summary()).toHaveAttribute("aria-busy", "true");
+    expect(await summary()).toHaveTextContent("- Jane can't log in.");
+  });
+
+  test("a failed summary shows the server's message, or a fallback", async () => {
+    const user = userEvent.setup();
+    respondSummary = () => ({ status: 503, data: { error: "ticket summaries are not configured" } });
+    renderAt();
+
+    await user.click(await summarizeButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("ticket summaries are not configured");
+
+    respondSummary = () => ({ status: 500 });
+    await user.click(await summarizeButton());
+    await waitFor(async () =>
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not summarize the ticket."),
+    );
+    expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
+  });
+
+  // The case the page's key={ticket.id} exists for: a ticket already in the cache
+  // shows at once, with no loading state to unmount the old summary.
+  test("another ticket starts with no summary, even one already loaded", async () => {
+    const user = userEvent.setup();
+    // Keeps a visited ticket cached, as the app's client does (the test default drops it at once).
+    const cachingClient = createTestQueryClient();
+    cachingClient.setDefaultOptions({ queries: { retry: false, staleTime: 0, gcTime: Infinity } });
+    fakeHttp((config) => {
+      if (config.method === "post" && config.url?.endsWith("/summary")) return respondSummary();
+      if (config.url === "/api/tickets/assignees") return respondAssignees();
+      const id = Number(/\/api\/tickets\/(\d+)$/.exec(config.url ?? "")?.[1]);
+      return { status: 200, data: { ticket: detail({ id, subject: `Ticket ${id}` }) } };
+    });
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/tickets/43"]}>
+        <Link to="/tickets/42">Ticket 42 link</Link>
+        <Link to="/tickets/43">Ticket 43 link</Link>
+        <Routes>
+          <Route path="/tickets/:id" element={<TicketDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+      cachingClient,
+    );
+    await screen.findByRole("heading", { name: "Ticket 43" });
+    await user.click(screen.getByRole("link", { name: "Ticket 42 link" }));
+    await screen.findByRole("heading", { name: "Ticket 42" });
+
+    await user.click(await summarizeButton());
+    expect(await summary()).toHaveTextContent("- Jane can't log in.");
+
+    await user.click(screen.getByRole("link", { name: "Ticket 43 link" }));
+    await screen.findByRole("heading", { name: "Ticket 43" });
+    // A boolean, not toBeNull(): Bun 1.3 crashes printing the element on failure.
+    const summaryShown = screen.queryByRole("region", { name: "Summary" }) !== null;
+    expect(summaryShown, "ticket 42's summary still showing on ticket 43").toBe(false);
+  });
+
+  test("clicks in the same instant start only one summary", async () => {
+    respondSummary = () => ({ status: 200, pending: true });
+    renderAt();
+    const button = await summarizeButton();
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await screen.findByRole("button", { name: "Summarizing…" });
+    expect(summaryCalls()).toHaveLength(1);
+  });
+
+  test("a successful retry clears the error", async () => {
+    const user = userEvent.setup();
+    respondSummary = () => ({ status: 502, data: { error: "could not summarize the ticket, try again" } });
+    renderAt();
+
+    await user.click(await summarizeButton());
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    respondSummary = () => ({ status: 200, data: { summary: "- Fixed." } });
+    await user.click(await summarizeButton());
+    expect(await summary()).toHaveTextContent("- Fixed.");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

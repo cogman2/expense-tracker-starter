@@ -13,6 +13,7 @@ import type {
   TicketListQuery,
   TicketPage,
   TicketReply,
+  TicketSummaryResponse,
   TicketUpdate,
   TicketUpdateResponse,
   UpdateTicketInput,
@@ -208,6 +209,18 @@ export async function polishReply(
     { signal },
   );
   return data.body;
+}
+
+// Asks the model (server-side) to summarize the ticket and its whole
+// conversation; answers with the summary's bullet points as plain text. A fresh
+// summary every call, nothing stored, so callers should not cache it. 503 when
+// the server has no OpenAI key, 502 when the model call fails, 429 when
+// summarizing too often.
+export async function summarizeTicket(ticketId: number, signal?: AbortSignal): Promise<string> {
+  const { data } = await api.post<TicketSummaryResponse>(`/api/tickets/${ticketId}/summary`, undefined, {
+    signal,
+  });
+  return data.summary;
 }
 
 /** Shown for a 401: the session ended while the form was open. */

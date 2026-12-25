@@ -33,6 +33,7 @@ import { clearDraft, loadDraft, replyDraftKey, saveDraft } from "@/lib/drafts";
 import { useSession } from "./auth-client";
 import { ReplyThread } from "./ReplyThread";
 import { Detail, TicketDetail } from "./TicketDetail";
+import { TicketSummary } from "./TicketSummary";
 
 /**
  * What the list hands its subject links (client/src/TicketsPage.tsx): the list's
@@ -351,6 +352,8 @@ function TicketView({ ticket }: { ticket: TicketDetailData }) {
         <AssigneeDetail ticket={ticket} />
       </TicketDetail>
 
+      {/* Below the messages, above the replies. Keyed so another ticket starts blank. */}
+      <TicketSummary key={ticket.id} ticketId={ticket.id} />
       <ReplyThread replies={ticket.replies} />
       <ReplyForm ticketId={ticket.id} />
     </>

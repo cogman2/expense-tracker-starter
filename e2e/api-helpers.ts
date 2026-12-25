@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import type { TicketDetailResponse, TicketReply } from "core";
 import { ADMIN, AGENT } from "./auth-helpers";
 
 // Server-side checks use native fetch() with manual cookie threading:
@@ -49,4 +50,12 @@ export function postReply(id: string | number, body: unknown, cookie?: string) {
     headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
+}
+
+/** A ticket's replies, oldest first, as `cookie`'s user sees them (GET /api/tickets/:id). */
+export async function getReplies(ticketId: number, cookie: string): Promise<TicketReply[]> {
+  const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  const { ticket } = (await res.json()) as TicketDetailResponse;
+  return ticket.replies;
 }

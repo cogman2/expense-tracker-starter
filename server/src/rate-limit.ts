@@ -50,14 +50,26 @@ export const authRateLimiter = rateLimit({
   message: { error: "too_many_requests" },
 });
 
-// Per-user limiter for POST /api/tickets/:id/replies/polish: every request is a
-// paid model call. Unlike the auth limiters it runs in every environment, and it
-// keys by the signed-in user, so it must come after requireAuth.
-export const polishRateLimiter = rateLimit({
-  windowMs: envMinutes("POLISH_RATE_LIMIT_WINDOW_MIN", 1),
-  limit: envCount("POLISH_RATE_LIMIT_MAX", 20),
-  keyGenerator: (req) => req.auth!.user.id,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  message: { error: "too many polish requests, wait a minute and try again" },
-});
+/**
+ * A per-user limiter for a route that makes a paid model call on every
+ * request: 20 a minute by default, overridable with `<envPrefix>_RATE_LIMIT_MAX`
+ * and `<envPrefix>_RATE_LIMIT_WINDOW_MIN`. Unlike the auth limiters it runs in
+ * every environment, and it keys by the signed-in user, so it must come after
+ * requireAuth. Each one counts on its own, so one feature doesn't use up another.
+ */
+function aiRateLimiter(envPrefix: string, what: string) {
+  return rateLimit({
+    windowMs: envMinutes(`${envPrefix}_RATE_LIMIT_WINDOW_MIN`, 1),
+    limit: envCount(`${envPrefix}_RATE_LIMIT_MAX`, 20),
+    keyGenerator: (req) => req.auth!.user.id,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { error: `too many ${what} requests, wait a minute and try again` },
+  });
+}
+
+/** POST /api/tickets/:id/replies/polish. */
+export const polishRateLimiter = aiRateLimiter("POLISH", "polish");
+
+/** POST /api/tickets/:id/summary. */
+export const summarizeRateLimiter = aiRateLimiter("SUMMARIZE", "summary");

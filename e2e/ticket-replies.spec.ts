@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { SERVER_URL, adminCookie, agentCookie, postReply, signInCookie } from "./api-helpers";
+import { SERVER_URL, adminCookie, agentCookie, getReplies, postReply, signInCookie } from "./api-helpers";
 import { ADMIN, AGENT, login, loginAndWaitForHome } from "./auth-helpers";
-import { Role, type CreateReplyResponse, type TicketDetailResponse, type TicketReply } from "core";
+import { Role, type CreateReplyResponse } from "core";
 import { db } from "./db";
 import { createTicket, uid } from "./inbound-helpers";
 
@@ -13,13 +13,6 @@ const SESSION_EXPIRED_MESSAGE =
 // POST /api/tickets/:id/replies against the real stack. Rendering, client
 // validation and the schema's full rule matrix live in
 // client/src/TicketDetailPage.test.tsx and core/src/schemas/tickets.test.ts.
-
-async function getReplies(ticketId: number, cookie: string): Promise<TicketReply[]> {
-  const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
-  expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as TicketDetailResponse;
-  return ticket.replies;
-}
 
 test.describe("POST /api/tickets/:id/replies", () => {
   test("is 401 when unauthenticated", async () => {

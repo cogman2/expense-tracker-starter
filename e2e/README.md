@@ -42,6 +42,8 @@ bun run test:e2e:report   # open the last HTML report
 - `global-setup.ts` — resets + seeds the test database before the run.
 - `test-db.ts` — resolves `TEST_DATABASE_URL` and guards against non-test DBs.
 - `fake-openai.ts` / `openai-env.ts` — a local stand-in for the OpenAI API (port 4010) that
-  `playwright.config.ts` starts and points the server at, so the reply "Polish" feature
-  never calls the real API. It answers `POLISHED_PREFIX + draft`; a draft containing
-  `POLISH_FAIL_MARKER` makes it return 500 (the server then answers 502).
+  `playwright.config.ts` starts and points the server at, so the reply "Polish" and ticket
+  "Summarize" features never call the real API. It answers `POLISHED_PREFIX + draft` to a
+  polish, and `SUMMARY_PREFIX` plus a count of the customer and agent entries it was sent
+  to a summary; a prompt containing `FAKE_MODEL_FAIL_MARKER` makes it return 500 (the
+  server then answers 502).
