@@ -46,4 +46,9 @@ bun run test:e2e:report   # open the last HTML report
   "Summarize" features never call the real API. It answers `POLISHED_PREFIX + draft` to a
   polish, and `SUMMARY_PREFIX` plus a count of the customer and agent entries it was sent
   to a summary; a prompt containing `FAKE_MODEL_FAIL_MARKER` makes it return 500 (the
-  server then answers 502).
+  server then answers 502). A new ticket's background classification is answered with the
+  category its email names with `classifyAs(category)`; without one it answers
+  `UNCLASSIFIED_ANSWER` (no category) at once, so tickets in other specs stay uncategorized
+  without a failing call and its retry holding up the shared queue. Classification happens after the webhook answers, so
+  a spec waits on `GET /answered?text=…` (has a prompt containing that text been answered
+  yet?) or polls the ticket, never on a timer.

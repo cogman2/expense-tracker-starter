@@ -6,6 +6,7 @@
 // route-level parser cannot raise the limit. This router parses its own bodies.
 import express from "express";
 import { inboundEmailSchema } from "core";
+import { enqueueClassification } from "../auto-classify";
 import { ingestEmail } from "../inbound";
 import {
   ingestFailureStatus,
@@ -52,6 +53,8 @@ webhooksRouter.post(
     try {
       const { ticketId, outcome } = await ingestEmail(email);
       res.status(outcome === "created" ? 201 : 200).json({ ticketId, outcome });
+      // After the answer, so the provider never waits on OpenAI; never throws.
+      if (outcome === "created") enqueueClassification(ticketId);
     } catch (err) {
       const status = ingestFailureStatus(err);
       console.error(`[webhooks] inbound email failed (${status}): ${ingestFailureSummary(err)}`);

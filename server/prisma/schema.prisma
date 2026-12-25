@@ -117,7 +117,7 @@ model Ticket {
   id         Int             @id @default(autoincrement())
   subject    String
   status     TicketStatus    @default(open)
-  category   TicketCategory? // null until someone categorizes the ticket
+  category   TicketCategory? // null until the model (src/auto-classify.ts) or an agent categorizes the ticket
   customerId String
   customer   Customer        @relation(fields: [customerId], references: [id])
   // The staff user working the ticket; null while nobody has picked it up.

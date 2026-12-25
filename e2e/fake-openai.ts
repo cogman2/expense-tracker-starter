@@ -11,7 +11,16 @@
 //   <conversation>) is answered `${SUMMARY_PREFIX}<c> customer and <a> agent
 //   entries`, counted from its JSON entries' "from" fields, so a spec can tell the whole
 //   conversation was sent;
+// - a classification prompt (server/src/classify-ticket.ts, it has an
+//   <email>) is answered with the category its email names with
+//   classifyAs(category); without one it is answered UNCLASSIFIED_ANSWER,
+//   which is no category, so the ticket stays uncategorized, as every other
+//   spec expects (FAKE_MODEL_FAIL_MARKER still gives a 500);
 // - a polish prompt's draft comes back as `${POLISHED_PREFIX}${draft}`.
+//
+// Classification runs after the webhook has answered, so a spec can't wait on
+// its response: GET /answered?text=<t> says whether a prompt containing <t>
+// has been answered (or failed) yet.
 //
 // Run it with `bun e2e/fake-openai.ts`; GET /health answers once it is up.
 import { createServer } from "node:http";
@@ -21,6 +30,7 @@ import {
   POLISHED_PREFIX,
   SUMMARY_PREFIX,
   TEST_OPENAI_API_KEY,
+  UNCLASSIFIED_ANSWER,
 } from "./openai-env";
 
 /** The prompt's text, from a Responses API request body. */
@@ -32,8 +42,23 @@ function promptOf(body: unknown): string {
     .join("\n");
 }
 
-/** What the fake model "writes" for a prompt. */
-function answerTo(prompt: string): string {
+/** Prompts answered so far (newest last, bounded), for GET /answered. */
+const answered: string[] = [];
+function remember(prompt: string) {
+  answered.push(prompt);
+  if (answered.length > 1000) answered.shift();
+}
+
+/** What the fake model "writes" for a prompt; null is a 500. */
+function answerTo(prompt: string): string | null {
+  // Not a summary (<conversation>) or polish (<draft>) prompt whose email
+  // happens to contain an <email> line.
+  if (prompt.includes("\n<email>\n") && !/\n<(conversation|draft)>\n/.test(prompt)) {
+    // Unmarked: an answer that is no category, at once. The server keeps the
+    // ticket uncategorized without the retry (and its backoff) a 500 brings,
+    // which would back the shared queue up behind every other spec's tickets.
+    return /\[\[category:([a-z_]+)\]\]/.exec(prompt)?.[1] ?? UNCLASSIFIED_ANSWER;
+  }
   if (prompt.includes("\n<conversation>\n")) {
     // Entries are JSON objects starting {"from":"customer"|"agent"; a quote typed
     // into an email is escaped (\"from\"), so it isn't counted.
@@ -52,6 +77,10 @@ const server = createServer((req, res) => {
   };
 
   if (req.method === "GET" && req.url === "/health") return send(200, { ok: true });
+  if (req.method === "GET" && req.url?.startsWith("/answered?")) {
+    const text = new URL(req.url, "http://fake").searchParams.get("text") ?? "";
+    return send(200, { answered: text !== "" && answered.some((p) => p.includes(text)) });
+  }
   if (req.method !== "POST" || req.url !== "/v1/responses") {
     return send(404, { error: { message: "not faked" } });
   }
@@ -63,9 +92,9 @@ const server = createServer((req, res) => {
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
     const prompt = promptOf(JSON.parse(raw));
-    if (prompt.includes(FAKE_MODEL_FAIL_MARKER)) {
-      return send(500, { error: { message: "fake model failure" } });
-    }
+    const text = prompt.includes(FAKE_MODEL_FAIL_MARKER) ? null : answerTo(prompt);
+    remember(prompt);
+    if (text === null) return send(500, { error: { message: "fake model failure" } });
     send(200, {
       id: "resp_fake",
       object: "response",
@@ -78,7 +107,7 @@ const server = createServer((req, res) => {
           id: "msg_fake",
           role: "assistant",
           status: "completed",
-          content: [{ type: "output_text", text: answerTo(prompt), annotations: [] }],
+          content: [{ type: "output_text", text, annotations: [] }],
         },
       ],
       usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },

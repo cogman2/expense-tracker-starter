@@ -13,3 +13,12 @@ export const SUMMARY_PREFIX = "- Summary of ";
  * summarizing) makes the fake answer 500, so the server answers 502.
  */
 export const FAKE_MODEL_FAIL_MARKER = "[[fail-model]]";
+/**
+ * Put in a new ticket's email to have the fake classify it as `category`
+ * (server/src/classify-ticket.ts). Without one the fake answers
+ * UNCLASSIFIED_ANSWER, so the ticket stays uncategorized: every other spec's
+ * tickets arrive as before.
+ */
+export const classifyAs = (category: string) => `[[category:${category}]]`;
+/** What the fake answers an unmarked classification: no category, so none is stored. */
+export const UNCLASSIFIED_ANSWER = "unsure";

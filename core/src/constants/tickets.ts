@@ -31,7 +31,9 @@ export const TICKET_STATUS_LABELS = {
 
 /**
  * What a ticket is about. Optional on a ticket: inbound email arrives
- * uncategorized, so the column is null until someone sets it. server/src/schemas.ts
+ * uncategorized, so the column is null until the model classifies the new
+ * ticket in the background (server/src/auto-classify.ts) or an agent sets it;
+ * it stays null when the model can't. server/src/schemas.ts
  * asserts at compile time that this matches Prisma's TicketCategory enum.
  */
 export const TICKET_CATEGORIES = [
