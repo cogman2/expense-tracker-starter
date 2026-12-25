@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { MockLanguageModelV4 } from "ai/test";
-import { MAX_SUBJECT_CHARS } from "./ai-model";
+import { AI_MODEL_ID, MAX_SUBJECT_CHARS } from "./ai-model";
 import { answering, captureErrorLog, fakeResponsesApi, refusal } from "./ai-test-helpers";
 import { REPLY_MAX_LENGTH } from "core";
 import {
@@ -8,7 +8,6 @@ import {
   MAX_OUTPUT_TOKENS,
   POLISH_FAILED_MESSAGE,
   GREETING_FALLBACK,
-  POLISH_MODEL_ID,
   SIGN_OFF,
   firstNameOf,
   frameReply,
@@ -113,7 +112,7 @@ describe("polishReply through the OpenAI provider", () => {
     const [call] = api.seen;
     expect(call!.path).toBe("/v1/responses");
     expect(call!.auth).toBe("Bearer test-key");
-    expect(call!.body.model).toBe(POLISH_MODEL_ID);
+    expect(call!.body.model).toBe(AI_MODEL_ID);
     // Nothing kept on the OpenAI account, and a ceiling on what one click costs.
     expect(call!.body.store).toBe(false);
     expect(call!.body.max_output_tokens).toBe(MAX_OUTPUT_TOKENS);

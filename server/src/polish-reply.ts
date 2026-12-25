@@ -1,9 +1,6 @@
 import type { LanguageModel } from "ai";
 import { createReplySchema } from "core";
-import { AI_MODEL_ID, MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, openAIModel, runModel } from "./ai-model";
-
-/** The model the Polish button uses (POST /api/tickets/:id/replies/polish). */
-export const POLISH_MODEL_ID = AI_MODEL_ID;
+import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, openAIModel, runModel } from "./ai-model";
 
 /** Background the model gets with the draft, from the ticket being answered. */
 export interface PolishContext {
