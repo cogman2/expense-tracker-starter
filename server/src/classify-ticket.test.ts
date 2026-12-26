@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { TICKET_CATEGORIES, TicketCategory } from "core";
+import { MockLanguageModelV4 } from "ai/test";
+import { TICKET_CATEGORIES, TicketCategory, type TicketCategoryValue } from "core";
 import { AI_MODEL_ID, MAX_SUBJECT_CHARS } from "./ai-model";
 import { answering, captureErrorLog, fakeResponsesApi, refusal } from "./ai-test-helpers";
 import {
@@ -9,8 +10,11 @@ import {
   categoryFrom,
   classifyPrompt,
   classifyTicket,
-  createClassificationQueue,
+  classifyTicketJob,
   type ClassifyInput,
+  type ClassifyJobData,
+  type ClassifyJobDeps,
+  type TicketToClassify,
 } from "./classify-ticket";
 
 const TICKET: ClassifyInput = {
@@ -98,18 +102,41 @@ describe("classifyTicket", () => {
     expect(await classifyTicket(TICKET, answering(" refund_request\n"))).toBe(TicketCategory.refund_request);
   });
 
-  test("an answer that isn't a category fails, logging its length, not its text", async () => {
-    const err = await refusal(classifyTicket(TICKET, answering("probably a refund for Dana")));
-    expect([err.status, err.message]).toEqual([502, CLASSIFY_FAILED_MESSAGE]);
-    expect(errorLog()).toContain("ticket classification gave no category (a 26-character answer)");
-    expect(errorLog()).not.toContain("Dana");
+  test("an answer that isn't a category is null, logging its length, not its text", async () => {
+    expect(await classifyTicket(TICKET, answering("probably a refund for Dana"))).toBeNull();
+    expect(errorLog()).toBe("ticket classification gave no category (a 26-character answer)");
   });
 
-  test("names the ticket in its failure log", async () => {
-    await refusal(classifyTicket({ ...TICKET, ticketId: 42 }, answering("spam")));
+  test("names the ticket in its log", async () => {
+    await classifyTicket({ ...TICKET, ticketId: 42 }, answering("spam"));
     expect(errorLog()).toBe("ticket #42 classification gave no category (a 4-character answer)");
   });
 
+  test("a failed model call throws, so its job is retried", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error("boom");
+      },
+    });
+    const err = await refusal(classifyTicket({ ...TICKET, ticketId: 9 }, model));
+    expect([err.status, err.message]).toEqual([502, CLASSIFY_FAILED_MESSAGE]);
+    expect(errorLog()).toContain("ticket #9 classification failed");
+  });
+
+  test("a stopping job's signal ends the call at once, as a failure pg-boss retries", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: ({ abortSignal }) =>
+        new Promise((_, reject) => {
+          const fail = () => reject(abortSignal!.reason);
+          if (abortSignal!.aborted) fail();
+          else abortSignal!.addEventListener("abort", fail);
+        }),
+    });
+    const stop = new AbortController();
+    const call = refusal(classifyTicket(TICKET, model, stop.signal));
+    stop.abort();
+    expect((await call).status).toBe(502);
+  });
 });
 
 describe("classifyTicket through the OpenAI provider", () => {
@@ -129,84 +156,87 @@ describe("classifyTicket through the OpenAI provider", () => {
     ]);
   });
 
+  test("a provider error is asked once: pg-boss does the retrying", async () => {
+    api.status = 500;
+    expect((await refusal(classifyTicket(TICKET))).status).toBe(502);
+    expect(api.seen).toHaveLength(1);
+  });
 });
 
-describe("createClassificationQueue", () => {
-  /** A job per ticket that finishes when the test says so. */
-  function controlledJobs() {
-    const started: number[] = [];
-    const finish = new Map<number, (err?: Error) => void>();
-    const run = (id: number) =>
-      new Promise<void>((resolve, reject) => {
-        started.push(id);
-        finish.set(id, (err) => (err ? reject(err) : resolve()));
-      });
-    return { started, finish, run };
+describe("classifyTicketJob", () => {
+  const LOADED_AT = new Date("2026-12-26T10:00:00Z");
+  const JOB: ClassifyJobData = { ticketId: 5, messageId: "first@example.com" };
+  const STORED: TicketToClassify = {
+    subject: TICKET.subject,
+    category: null,
+    updatedAt: LOADED_AT,
+    firstMessage: { messageId: JOB.messageId, bodyText: TICKET.bodyText, bodyHtml: null },
+  };
+
+  /** Deps over one stored ticket, recording what the job asked for. */
+  function deps(options: {
+    ticket?: TicketToClassify | null;
+    answer?: TicketCategoryValue | null | Error;
+    saved?: boolean;
+  } = {}) {
+    const calls = { classified: [] as ClassifyInput[], signals: [] as (AbortSignal | undefined)[], saved: [] as unknown[][] };
+    const d: ClassifyJobDeps = {
+      load: async () => (options.ticket === undefined ? STORED : options.ticket),
+      async classify(input, signal) {
+        calls.classified.push(input);
+        calls.signals.push(signal);
+        if (options.answer instanceof Error) throw options.answer;
+        return options.answer === undefined ? TicketCategory.refund_request : options.answer;
+      },
+      async save(...args) {
+        calls.saved.push(args);
+        return options.saved ?? true;
+      },
+    };
+    return { d, calls };
   }
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  test("runs at most `concurrency` at once, in arrival order", async () => {
-    const jobs = controlledJobs();
-    const queue = createClassificationQueue({ run: jobs.run, concurrency: 2, maxPending: 10, log: () => {} });
-    for (const id of [1, 2, 3, 4]) queue.add(id);
-    await tick();
-    expect(jobs.started).toEqual([1, 2]);
-
-    jobs.finish.get(1)!();
-    await tick();
-    expect(jobs.started).toEqual([1, 2, 3]);
-
-    jobs.finish.get(2)!();
-    jobs.finish.get(3)!();
-    await tick();
-    jobs.finish.get(4)!();
-    await queue.idle();
-    expect(jobs.started).toEqual([1, 2, 3, 4]);
+  test("classifies the ticket from its subject and first email, and saves it guarded by when it was loaded", async () => {
+    const { d, calls } = deps();
+    expect(await classifyTicketJob(JOB, d)).toBe("classified");
+    expect(calls.classified).toEqual([{ ticketId: 5, ...TICKET }]);
+    expect(calls.saved).toEqual([[5, TicketCategory.refund_request, LOADED_AT]]);
   });
 
-  test("past maxPending waiting, a ticket is dropped and logged", async () => {
-    const jobs = controlledJobs();
-    const logged: string[] = [];
-    const queue = createClassificationQueue({ run: jobs.run, concurrency: 1, maxPending: 2, log: (l) => logged.push(l) });
-    // 1 runs, 2 and 3 wait, 4 is one too many.
-    expect([1, 2, 3, 4].map((id) => queue.add(id))).toEqual([true, true, true, false]);
-    await tick();
-    expect(queue.size).toEqual({ active: 1, pending: 2 });
-    expect(logged).toEqual(["[classify] queue full (2 waiting): ticket #4 left uncategorized"]);
+  test("hands the job's stop signal to the model call", async () => {
+    const { d, calls } = deps();
+    const signal = new AbortController().signal;
+    await classifyTicketJob(JOB, d, signal);
+    expect(calls.signals).toEqual([signal]);
   });
 
-  test("a failing job is logged by name and the next still runs", async () => {
-    const logged: string[] = [];
-    const ran: number[] = [];
-    const queue = createClassificationQueue({
-      concurrency: 1,
-      maxPending: 10,
-      log: (l) => logged.push(l),
-      async run(id) {
-        ran.push(id);
-        if (id === 1) throw new TypeError("connection to customer@example.com lost");
-      },
-    });
-    queue.add(1);
-    queue.add(2);
-    await queue.idle();
-    expect(ran).toEqual([1, 2]);
-    expect(logged).toEqual(["[classify] ticket #1 left uncategorized (TypeError)"]);
+  test("someone changing the ticket during the call keeps theirs", async () => {
+    expect(await classifyTicketJob(JOB, deps({ saved: false }).d)).toBe("kept");
   });
 
-  test("a model failure isn't logged a second time", async () => {
-    const logged: string[] = [];
-    const queue = createClassificationQueue({
-      concurrency: 1,
-      maxPending: 10,
-      log: (l) => logged.push(l),
-      async run() {
-        await classifyTicket({ ...TICKET, ticketId: 7 }, answering("spam"));
-      },
-    });
-    queue.add(7);
-    await queue.idle();
-    expect(logged).toEqual([]);
-    expect(errorLog()).toBe("ticket #7 classification gave no category (a 4-character answer)");
+  test("skips, without a model call, a ticket that is gone, categorized, or not the job's", async () => {
+    const cases: [string, TicketToClassify | null][] = [
+      ["gone", null],
+      ["categorized", { ...STORED, category: TicketCategory.general_question }],
+      ["another ticket now has this id", { ...STORED, firstMessage: { ...STORED.firstMessage!, messageId: "other@example.com" } }],
+      ["no first email", { ...STORED, firstMessage: null }],
+    ];
+    for (const [name, ticket] of cases) {
+      const { d, calls } = deps({ ticket });
+      expect(await classifyTicketJob(JOB, d), name).toBe("skipped");
+      expect(calls.classified, name).toEqual([]);
+    }
+  });
+
+  test("an answer that is no category saves nothing and completes the job", async () => {
+    const { d, calls } = deps({ answer: null });
+    expect(await classifyTicketJob(JOB, d)).toBe("unclassified");
+    expect(calls.saved).toEqual([]);
+  });
+
+  test("a failed model call throws, so pg-boss retries the job", async () => {
+    const { d, calls } = deps({ answer: new Error("provider down") });
+    await expect(classifyTicketJob(JOB, d)).rejects.toThrow("provider down");
+    expect(calls.saved).toEqual([]);
   });
 });

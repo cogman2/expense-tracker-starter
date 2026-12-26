@@ -1,11 +1,10 @@
-// Sorts a new ticket into one of TICKET_CATEGORIES with the model, and the
-// in-process queue that does it in the background so the inbound-email webhook
-// never waits on OpenAI. No database here: ./auto-classify.ts wires the queue
-// to Prisma, so this module's tests run without one.
+// Sorts a new ticket into one of TICKET_CATEGORIES with the model, and the job
+// that does it in the background (a pg-boss job, so the inbound-email webhook
+// never waits on OpenAI). No database here: ./auto-classify.ts wires the job
+// to Prisma and pg-boss, so this module's tests run without either.
 import type { LanguageModel } from "ai";
 import { TICKET_CATEGORIES, TICKET_CATEGORY_LABELS, type TicketCategoryValue } from "core";
-import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, emailText, oneLine, openAIModel, runModel } from "./ai-model";
-import { HttpError } from "./http-error";
+import { MAX_SUBJECT_CHARS, clip, defangTags, emailText, oneLine, openAIModel, runModel } from "./ai-model";
 
 /** What a ticket is classified from: its subject and the email that opened it. */
 export interface ClassifyInput {
@@ -93,14 +92,17 @@ export function categoryFrom(answer: string): TicketCategoryValue | null {
 const defaultModel = () => openAIModel("ticket classification is not configured");
 
 /**
- * The category for a ticket. A failed model call, or an answer that isn't one
- * of TICKET_CATEGORIES, throws (logged by ./ai-model.ts, key-masked); the
- * caller leaves the ticket uncategorized. `model` is for tests.
+ * The category for a ticket, or null when the model's answer is none of them
+ * (logged, without the answer). A failed model call throws (logged by
+ * ./ai-model.ts, key-masked), so the job that called it is retried; that job
+ * is the only retry, as the AI SDK is told not to retry at once. `signal`
+ * ends the call early (its job was stopped). `model` is for tests.
  */
 export async function classifyTicket(
   ticket: ClassifyInput,
   model: LanguageModel = defaultModel(),
-): Promise<TicketCategoryValue> {
+  signal?: AbortSignal,
+): Promise<TicketCategoryValue | null> {
   const label = ticket.ticketId === undefined ? "ticket classification" : `ticket #${ticket.ticketId} classification`;
   const text = await runModel({
     model,
@@ -108,84 +110,68 @@ export async function classifyTicket(
     prompt: classifyPrompt(ticket),
     maxOutputTokens: MAX_CLASSIFY_OUTPUT_TOKENS,
     failure: { label, message: CLASSIFY_FAILED_MESSAGE },
+    // pg-boss retries the job 30 s and 60 s later: an immediate retry here
+    // would only double what an outage costs.
+    maxRetries: 0,
+    abortSignal: signal,
   });
   const category = categoryFrom(text);
-  if (!category) {
-    // The answer's length, not the answer: it may echo the customer's email.
-    throw aiFailed(
-      `${label} gave no category (a ${[...text].length}-character answer)`,
-      CLASSIFY_FAILED_MESSAGE,
-    );
-  }
+  // The answer's length, not the answer: it may echo the customer's email.
+  if (!category) console.error(`${label} gave no category (a ${[...text].length}-character answer)`);
   return category;
 }
 
+/** What a classification job carries: the ticket, and the email that opened it. */
+export interface ClassifyJobData {
+  ticketId: number;
+  /** The first email's Message-ID: a job whose ticket no longer has it is stale. */
+  messageId: string;
+}
+
+/** A ticket as a classification job needs it. */
+export interface TicketToClassify {
+  subject: string;
+  category: TicketCategoryValue | null;
+  updatedAt: Date;
+  /** The email that opened the ticket; null if it has none. */
+  firstMessage: { messageId: string; bodyText: string; bodyHtml: string | null } | null;
+}
+
+/** What a classification job reads and writes; ./auto-classify.ts wires these to Prisma. */
+export interface ClassifyJobDeps {
+  load(ticketId: number): Promise<TicketToClassify | null>;
+  /** `signal` ends the call early: the job was stopped, or ran past its expiry. */
+  classify(input: ClassifyInput, signal?: AbortSignal): Promise<TicketCategoryValue | null>;
+  /** Saves `category` only if the ticket is still uncategorized and unchanged since `loadedAt`. */
+  save(ticketId: number, category: TicketCategoryValue, loadedAt: Date): Promise<boolean>;
+}
+
+/** How a job ended; pg-boss keeps it as the job's output. */
+export type ClassifyJobOutcome = "classified" | "kept" | "unclassified" | "skipped";
+
 /**
- * A first-in, first-out queue of tickets to classify, run in this process
- * after the webhook has answered. At most `concurrency` run at once; past
- * `maxPending` waiting, a ticket is dropped (it stays uncategorized for an
- * agent), which bounds cost and memory when a flood of email arrives. A job
- * that fails is logged and the queue moves on; nothing survives a restart.
+ * Classifies one new ticket. Throws only when the model call failed, so
+ * pg-boss retries it; every other ending completes the job:
+ * - "skipped": the ticket is gone, already categorized, or isn't the one the
+ *   job was made for (its first email has another Message-ID: a leftover job
+ *   from before the ticket ids restarted, as in a truncated test database);
+ * - "unclassified": the model's answer was no category;
+ * - "kept": someone changed the ticket during the call, so theirs stands;
+ * - "classified": the category was saved.
  */
-export function createClassificationQueue(options: {
-  /** Classifies and saves one ticket. Its errors are caught here. */
-  run: (ticketId: number) => Promise<void>;
-  concurrency: number;
-  maxPending: number;
-  log?: (line: string) => void;
-}) {
-  const log = options.log ?? ((line: string) => console.error(line));
-  const pending: number[] = [];
-  let active = 0;
-  let idleWaiters: (() => void)[] = [];
-
-  function settle() {
-    if (active === 0 && pending.length === 0) {
-      for (const resolve of idleWaiters) resolve();
-      idleWaiters = [];
-    }
-  }
-
-  function pump() {
-    while (active < options.concurrency && pending.length > 0) {
-      const ticketId = pending.shift()!;
-      active++;
-      Promise.resolve()
-        .then(() => options.run(ticketId))
-        .catch((err: unknown) => {
-          // A model failure was logged once already, with the ticket and the
-          // reason (aiFailed). Anything else (the database) is named here,
-          // not quoted: its message may hold the email.
-          if (err instanceof HttpError) return;
-          const name = err instanceof Error ? err.name : typeof err;
-          log(`[classify] ticket #${ticketId} left uncategorized (${name})`);
-        })
-        .finally(() => {
-          active--;
-          pump();
-          settle();
-        });
-    }
-  }
-
-  return {
-    /** Queues a ticket; false when it was dropped because the queue is full. */
-    add(ticketId: number): boolean {
-      if (pending.length >= options.maxPending) {
-        log(`[classify] queue full (${options.maxPending} waiting): ticket #${ticketId} left uncategorized`);
-        return false;
-      }
-      pending.push(ticketId);
-      pump();
-      return true;
-    },
-    /** Resolves once nothing is running or waiting (for tests). */
-    idle(): Promise<void> {
-      if (active === 0 && pending.length === 0) return Promise.resolve();
-      return new Promise((resolve) => idleWaiters.push(resolve));
-    },
-    get size() {
-      return { active, pending: pending.length };
-    },
-  };
+export async function classifyTicketJob(
+  data: ClassifyJobData,
+  deps: ClassifyJobDeps,
+  signal?: AbortSignal,
+): Promise<ClassifyJobOutcome> {
+  const ticket = await deps.load(data.ticketId);
+  if (!ticket || ticket.category !== null || ticket.firstMessage?.messageId !== data.messageId) return "skipped";
+  const category = await deps.classify({
+    ticketId: data.ticketId,
+    subject: ticket.subject,
+    bodyText: ticket.firstMessage.bodyText,
+    bodyHtml: ticket.firstMessage.bodyHtml,
+  }, signal);
+  if (!category) return "unclassified";
+  return (await deps.save(data.ticketId, category, ticket.updatedAt)) ? "classified" : "kept";
 }

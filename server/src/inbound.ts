@@ -2,6 +2,7 @@
 // answers. HTTP lives in routes/webhooks.ts; the pure rules this relies on live
 // in inbound-rules.ts, which unit tests import without a database.
 import { TicketStatus, type InboundEmailInput } from "core";
+import { enqueueClassification } from "./auto-classify";
 import { prisma } from "./db";
 import { Prisma } from "./generated/prisma/client";
 import { parseTicketToken } from "./inbound-rules";
@@ -72,6 +73,9 @@ export async function ingestEmail(
         },
         select: { id: true },
       });
+      // In this transaction: the ticket and its classification job are stored,
+      // or rolled back, together (./auto-classify.ts).
+      await enqueueClassification(tx, { ticketId: created.id, messageId: email.messageId });
       return { ticketId: created.id, outcome: "created" };
     });
   } catch (err) {

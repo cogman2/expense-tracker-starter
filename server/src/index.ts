@@ -4,6 +4,8 @@ import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth";
 import { authRateLimiter, rateLimitsApply, signInRateLimiter } from "./rate-limit";
 import { prisma } from "./db";
+import { startClassificationWorker } from "./auto-classify";
+import { startJobs, stopJobs } from "./jobs";
 import { ticketsRouter } from "./routes/tickets";
 import { usersRouter } from "./routes/users";
 import { webhooksRouter } from "./routes/webhooks";
@@ -100,6 +102,10 @@ app.use(ticketsRouter);
 // error an async route throws or rejects with, so routes need no try/catch.
 app.use(jsonErrorHandler);
 
+// Background jobs first (./jobs.ts): inbound email queues work as it is
+// stored, so a server whose queue is unreachable must not take email.
+await startJobs(startClassificationWorker);
+
 const server = app.listen(PORT, () => {
   console.log(`[server] listening on http://localhost:${PORT}`);
 });
@@ -107,6 +113,7 @@ const server = app.listen(PORT, () => {
 async function shutdown(signal: string) {
   console.log(`[server] ${signal} received, shutting down`);
   server.close();
+  await stopJobs();
   await prisma.$disconnect();
   process.exit(0);
 }

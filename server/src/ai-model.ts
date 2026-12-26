@@ -171,16 +171,26 @@ export async function runModel(options: {
   /** The most the model may write, reasoning included: a cost ceiling per call. */
   maxOutputTokens: number;
   failure: { label: string; message: string };
+  /**
+   * How many times the AI SDK retries a failed call at once. Default 1, for an
+   * agent waiting on a button; a background job that is retried later (by
+   * pg-boss) passes 0.
+   */
+  maxRetries?: number;
+  /** Ends the call early, e.g. when its job is stopped; it then fails like a timeout. */
+  abortSignal?: AbortSignal;
 }): Promise<string> {
+  // The whole call, retries included, is cut off after 30 s, or sooner.
+  const timeout = AbortSignal.timeout(30_000);
   let result: Awaited<ReturnType<typeof generateText>>;
   try {
     result = await generateText({
       model: options.model,
       instructions: options.instructions,
       prompt: options.prompt,
-      maxRetries: 1,
+      maxRetries: options.maxRetries ?? 1,
       maxOutputTokens: options.maxOutputTokens,
-      abortSignal: AbortSignal.timeout(30_000),
+      abortSignal: options.abortSignal ? AbortSignal.any([timeout, options.abortSignal]) : timeout,
       // Don't keep customer emails on the OpenAI account: the Responses API
       // stores responses unless told not to.
       providerOptions: { openai: { store: false } },

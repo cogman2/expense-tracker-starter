@@ -58,6 +58,9 @@ export default defineConfig({
         SUPPORT_EMAIL_ADDRESS: TEST_SUPPORT_EMAIL,
         OPENAI_API_KEY: TEST_OPENAI_API_KEY,
         OPENAI_BASE_URL: `${FAKE_OPENAI_URL}/v1`,
+        // A failed classification is retried after 1 s, not 30 s, so
+        // e2e/ticket-classification.spec.ts can watch pg-boss retry it.
+        CLASSIFY_RETRY_DELAY_SECONDS: "1",
       },
       reuseExistingServer: false,
       timeout: 60_000,

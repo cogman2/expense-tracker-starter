@@ -14,6 +14,14 @@ export const SUMMARY_PREFIX = "- Summary of ";
  */
 export const FAKE_MODEL_FAIL_MARKER = "[[fail-model]]";
 /**
+ * Fails only the first request of a prompt. Classification asks once per
+ * attempt (no AI SDK retry), so its pg-boss retry succeeds.
+ */
+export const FAKE_MODEL_FAIL_FIRST_MARKER = "[[fail-first]]";
+/** Makes the fake take FAKE_MODEL_SLOW_MS to answer, so a spec can act mid-call. */
+export const FAKE_MODEL_SLOW_MARKER = "[[slow]]";
+export const FAKE_MODEL_SLOW_MS = 1500;
+/**
  * Put in a new ticket's email to have the fake classify it as `category`
  * (server/src/classify-ticket.ts). Without one the fake answers
  * UNCLASSIFIED_ANSWER, so the ticket stays uncategorized: every other spec's

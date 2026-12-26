@@ -18,15 +18,22 @@
 //   spec expects (FAKE_MODEL_FAIL_MARKER still gives a 500);
 // - a polish prompt's draft comes back as `${POLISHED_PREFIX}${draft}`.
 //
+// FAKE_MODEL_FAIL_FIRST_MARKER fails only a prompt's first attempt, and
+// FAKE_MODEL_SLOW_MARKER answers after FAKE_MODEL_SLOW_MS.
+//
 // Classification runs after the webhook has answered, so a spec can't wait on
-// its response: GET /answered?text=<t> says whether a prompt containing <t>
-// has been answered (or failed) yet.
+// its response: GET /answered?text=<t> says whether, and how many times, a
+// prompt containing <t> has been answered (or failed) yet, and
+// GET /received?text=<t> how many such requests have arrived.
 //
 // Run it with `bun e2e/fake-openai.ts`; GET /health answers once it is up.
 import { createServer } from "node:http";
 import {
   FAKE_OPENAI_PORT,
+  FAKE_MODEL_FAIL_FIRST_MARKER,
   FAKE_MODEL_FAIL_MARKER,
+  FAKE_MODEL_SLOW_MARKER,
+  FAKE_MODEL_SLOW_MS,
   POLISHED_PREFIX,
   SUMMARY_PREFIX,
   TEST_OPENAI_API_KEY,
@@ -42,11 +49,24 @@ function promptOf(body: unknown): string {
     .join("\n");
 }
 
-/** Prompts answered so far (newest last, bounded), for GET /answered. */
+/** Prompts received and prompts answered so far (newest last, bounded), for GET /received and /answered. */
+const received: string[] = [];
 const answered: string[] = [];
-function remember(prompt: string) {
-  answered.push(prompt);
-  if (answered.length > 1000) answered.shift();
+function remember(list: string[], prompt: string) {
+  list.push(prompt);
+  if (list.length > 1000) list.shift();
+}
+const countOf = (list: string[], text: string) => (text === "" ? 0 : list.filter((p) => p.includes(text)).length);
+
+/**
+ * Whether to fail this request: FAKE_MODEL_FAIL_MARKER always does;
+ * FAKE_MODEL_FAIL_FIRST_MARKER fails a prompt's first request only, so a
+ * classification's first attempt fails (it makes no AI SDK retry) and its
+ * pg-boss retry succeeds.
+ */
+function fails(prompt: string): boolean {
+  if (prompt.includes(FAKE_MODEL_FAIL_MARKER)) return true;
+  return prompt.includes(FAKE_MODEL_FAIL_FIRST_MARKER) && received.filter((p) => p === prompt).length <= 1;
 }
 
 /** What the fake model "writes" for a prompt; null is a 500. */
@@ -78,8 +98,11 @@ const server = createServer((req, res) => {
 
   if (req.method === "GET" && req.url === "/health") return send(200, { ok: true });
   if (req.method === "GET" && req.url?.startsWith("/answered?")) {
-    const text = new URL(req.url, "http://fake").searchParams.get("text") ?? "";
-    return send(200, { answered: text !== "" && answered.some((p) => p.includes(text)) });
+    const count = countOf(answered, new URL(req.url, "http://fake").searchParams.get("text") ?? "");
+    return send(200, { answered: count > 0, count });
+  }
+  if (req.method === "GET" && req.url?.startsWith("/received?")) {
+    return send(200, { count: countOf(received, new URL(req.url, "http://fake").searchParams.get("text") ?? "") });
   }
   if (req.method !== "POST" || req.url !== "/v1/responses") {
     return send(404, { error: { message: "not faked" } });
@@ -92,8 +115,15 @@ const server = createServer((req, res) => {
   req.on("data", (chunk) => (raw += chunk));
   req.on("end", () => {
     const prompt = promptOf(JSON.parse(raw));
-    const text = prompt.includes(FAKE_MODEL_FAIL_MARKER) ? null : answerTo(prompt);
-    remember(prompt);
+    remember(received, prompt);
+    const text = fails(prompt) ? null : answerTo(prompt);
+    // A slow answer leaves a spec time to act while the server waits on it.
+    const delay = prompt.includes(FAKE_MODEL_SLOW_MARKER) ? FAKE_MODEL_SLOW_MS : 0;
+    setTimeout(() => respond(prompt, text), delay);
+  });
+
+  function respond(prompt: string, text: string | null) {
+    remember(answered, prompt);
     if (text === null) return send(500, { error: { message: "fake model failure" } });
     send(200, {
       id: "resp_fake",
@@ -112,7 +142,7 @@ const server = createServer((req, res) => {
       ],
       usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
     });
-  });
+  }
 });
 
 // Loopback only: nothing off this machine needs (or should reach) the fake.

@@ -5,8 +5,9 @@ Guidance for Claude Code when working in this repository.
 ## Project
 
 Bun workspace ("helpdesk"): `core/` (shared zod contracts), `client/` (React +
-React Router + Vite) and `server/` (Express + Better Auth + Prisma/PostgreSQL).
-All tooling runs on Bun.
+React Router + Vite) and `server/` (Express + Better Auth + Prisma/PostgreSQL,
+with background jobs in pg-boss, `server/src/jobs.ts`, in their own `pgboss`
+schema of the same database). All tooling runs on Bun.
 
 `core/` is imported by both other workspaces as the bare specifier `core`
 (`import { createUserSchema } from "core"`). It ships TypeScript source, not a
