@@ -94,14 +94,13 @@ const defaultModel = () => openAIModel("ticket classification is not configured"
 /**
  * The category for a ticket, or null when the model's answer is none of them
  * (logged, without the answer). A failed model call throws (logged by
- * ./ai-model.ts, key-masked), so the job that called it is retried; that job
- * is the only retry, as the AI SDK is told not to retry at once. `signal`
- * ends the call early (its job was stopped). `model` is for tests.
+ * ./ai-model.ts, key-masked), so its job is retried. `signal` ends the call
+ * early (its job was stopped). `model` is for tests.
  */
 export async function classifyTicket(
   ticket: ClassifyInput,
-  model: LanguageModel = defaultModel(),
   signal?: AbortSignal,
+  model: LanguageModel = defaultModel(),
 ): Promise<TicketCategoryValue | null> {
   const label = ticket.ticketId === undefined ? "ticket classification" : `ticket #${ticket.ticketId} classification`;
   const text = await runModel({
@@ -110,8 +109,7 @@ export async function classifyTicket(
     prompt: classifyPrompt(ticket),
     maxOutputTokens: MAX_CLASSIFY_OUTPUT_TOKENS,
     failure: { label, message: CLASSIFY_FAILED_MESSAGE },
-    // pg-boss retries the job 30 s and 60 s later: an immediate retry here
-    // would only double what an outage costs.
+    // The job's retries (./auto-classify.ts) are the only ones.
     maxRetries: 0,
     abortSignal: signal,
   });

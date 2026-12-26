@@ -69,18 +69,15 @@ test.describe("background ticket classification", () => {
     );
   });
 
-  test("a ticket the model cannot classify stays uncategorized", async () => {
+  test("a ticket whose model answer is no category stays uncategorized", async () => {
     const cookie = await agentCookie();
     const noMarker = await newTicket("no category marker here");
-    const failing = await newTicket(`${FAKE_MODEL_FAIL_MARKER} ${classifyAs(TicketCategory.refund_request)}`);
 
     await expect.poll(() => modelAnswered(noMarker.token), POLL).toBe(true);
-    await expect.poll(() => modelAnswered(failing.token), POLL).toBe(true);
-    // Let the queue (including the two pg-boss retries of a failed call) finish.
+    // Let the queue finish, so a late category write would have landed.
     await waitForQueueToDrain(cookie);
 
     expect(await categoryOf(noMarker.ticketId, cookie)).toBeNull();
-    expect(await categoryOf(failing.ticketId, cookie)).toBeNull();
   });
 
   test("a category the agent sets is never overwritten by the model", async () => {

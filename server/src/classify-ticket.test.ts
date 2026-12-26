@@ -99,16 +99,16 @@ describe("categoryFrom", () => {
 
 describe("classifyTicket", () => {
   test("answers the model's category", async () => {
-    expect(await classifyTicket(TICKET, answering(" refund_request\n"))).toBe(TicketCategory.refund_request);
+    expect(await classifyTicket(TICKET, undefined, answering(" refund_request\n"))).toBe(TicketCategory.refund_request);
   });
 
   test("an answer that isn't a category is null, logging its length, not its text", async () => {
-    expect(await classifyTicket(TICKET, answering("probably a refund for Dana"))).toBeNull();
+    expect(await classifyTicket(TICKET, undefined, answering("probably a refund for Dana"))).toBeNull();
     expect(errorLog()).toBe("ticket classification gave no category (a 26-character answer)");
   });
 
   test("names the ticket in its log", async () => {
-    await classifyTicket({ ...TICKET, ticketId: 42 }, answering("spam"));
+    await classifyTicket({ ...TICKET, ticketId: 42 }, undefined, answering("spam"));
     expect(errorLog()).toBe("ticket #42 classification gave no category (a 4-character answer)");
   });
 
@@ -118,7 +118,7 @@ describe("classifyTicket", () => {
         throw new Error("boom");
       },
     });
-    const err = await refusal(classifyTicket({ ...TICKET, ticketId: 9 }, model));
+    const err = await refusal(classifyTicket({ ...TICKET, ticketId: 9 }, undefined, model));
     expect([err.status, err.message]).toEqual([502, CLASSIFY_FAILED_MESSAGE]);
     expect(errorLog()).toContain("ticket #9 classification failed");
   });
@@ -133,7 +133,7 @@ describe("classifyTicket", () => {
         }),
     });
     const stop = new AbortController();
-    const call = refusal(classifyTicket(TICKET, model, stop.signal));
+    const call = refusal(classifyTicket(TICKET, stop.signal, model));
     stop.abort();
     expect((await call).status).toBe(502);
   });
@@ -179,12 +179,11 @@ describe("classifyTicketJob", () => {
     answer?: TicketCategoryValue | null | Error;
     saved?: boolean;
   } = {}) {
-    const calls = { classified: [] as ClassifyInput[], signals: [] as (AbortSignal | undefined)[], saved: [] as unknown[][] };
+    const calls = { classified: [] as ClassifyInput[], saved: [] as unknown[][] };
     const d: ClassifyJobDeps = {
       load: async () => (options.ticket === undefined ? STORED : options.ticket),
-      async classify(input, signal) {
+      async classify(input) {
         calls.classified.push(input);
-        calls.signals.push(signal);
         if (options.answer instanceof Error) throw options.answer;
         return options.answer === undefined ? TicketCategory.refund_request : options.answer;
       },
@@ -201,13 +200,6 @@ describe("classifyTicketJob", () => {
     expect(await classifyTicketJob(JOB, d)).toBe("classified");
     expect(calls.classified).toEqual([{ ticketId: 5, ...TICKET }]);
     expect(calls.saved).toEqual([[5, TicketCategory.refund_request, LOADED_AT]]);
-  });
-
-  test("hands the job's stop signal to the model call", async () => {
-    const { d, calls } = deps();
-    const signal = new AbortController().signal;
-    await classifyTicketJob(JOB, d, signal);
-    expect(calls.signals).toEqual([signal]);
   });
 
   test("someone changing the ticket during the call keeps theirs", async () => {

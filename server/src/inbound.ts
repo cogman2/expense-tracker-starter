@@ -73,8 +73,7 @@ export async function ingestEmail(
         },
         select: { id: true },
       });
-      // In this transaction: the ticket and its classification job are stored,
-      // or rolled back, together (./auto-classify.ts).
+      // In this transaction, on purpose (see enqueueClassification).
       await enqueueClassification(tx, { ticketId: created.id, messageId: email.messageId });
       return { ticketId: created.id, outcome: "created" };
     });

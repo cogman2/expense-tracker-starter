@@ -171,11 +171,7 @@ export async function runModel(options: {
   /** The most the model may write, reasoning included: a cost ceiling per call. */
   maxOutputTokens: number;
   failure: { label: string; message: string };
-  /**
-   * How many times the AI SDK retries a failed call at once. Default 1, for an
-   * agent waiting on a button; a background job that is retried later (by
-   * pg-boss) passes 0.
-   */
+  /** How many times the AI SDK retries a failed call at once; default 1. */
   maxRetries?: number;
   /** Ends the call early, e.g. when its job is stopped; it then fails like a timeout. */
   abortSignal?: AbortSignal;

@@ -32,14 +32,14 @@ export async function startJobs(...registrations: JobRegistration[]): Promise<vo
   for (const register of registrations) await register(boss);
 }
 
-/**
- * Stops the workers, giving a running job up to 5 s to finish. Each job's
- * signal is aborted on stop, which ends its model call at once, so a job
- * mid-call fails quickly and is retried after the restart; the short wait
- * fits inside what hosts allow before they kill the process (Docker: 10 s).
- */
 export const STOP_TIMEOUT_MS = 5_000;
 
+/**
+ * Stops the workers, giving a running job up to STOP_TIMEOUT_MS to finish.
+ * One still running then is failed (so it is retried after the restart) and
+ * its signal aborted, ending its model call. The wait fits inside what hosts
+ * allow before they kill the process (Docker: 10 s).
+ */
 export function stopJobs(): Promise<void> {
   return boss.stop({ graceful: true, timeout: STOP_TIMEOUT_MS });
 }

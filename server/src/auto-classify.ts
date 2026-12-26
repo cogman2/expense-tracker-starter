@@ -1,8 +1,7 @@
 // Classifies each new ticket in the background (./classify-ticket.ts) as a
-// pg-boss job (./jobs.ts). inbound.ts queues the job in the transaction that
-// creates the ticket, so the two are stored, or rolled back, together; the
-// worker runs it once the webhook has answered, so OpenAI's speed (or outage)
-// never reaches it. Jobs survive restarts, and a failed model call is retried.
+// pg-boss job (./jobs.ts): inbound.ts queues it with the ticket, and the worker
+// runs it once the webhook has answered, so OpenAI's speed (or outage) never
+// reaches the webhook.
 import { fromPrisma, type PgBoss } from "pg-boss";
 import { hasOpenAIKey } from "./ai-model";
 import {
@@ -38,7 +37,7 @@ const prismaDeps: ClassifyJobDeps = {
     const { messages, ...rest } = ticket;
     return { ...rest, firstMessage: messages[0] ?? null };
   },
-  classify: (input, signal) => classifyTicket(input, undefined, signal),
+  classify: classifyTicket,
   async save(ticketId, category, loadedAt) {
     // Only if nobody touched the ticket during the call: an agent who set a
     // category, or set one and cleared it again, wins. (Any other change in
@@ -89,8 +88,9 @@ export async function startClassificationWorker(boss: PgBoss): Promise<void> {
       notifyPollingIntervalSeconds: 5,
       pollingIntervalSeconds: 0.5,
     },
-    // job.signal is aborted when the server stops (or the job expires), which
-    // ends a model call still running, so shutdown never waits on OpenAI.
+    // job.signal is aborted when the job expires, or when the server stops
+    // and the job is still running after STOP_TIMEOUT_MS (./jobs.ts): it ends
+    // the model call, and pg-boss retries the job.
     async ([job]) => runClassificationJob(job!.data, job!.signal),
   );
 }
@@ -105,8 +105,8 @@ function warnNotConfigured() {
 
 /**
  * One job, as the worker runs it. A job queued while the server had a key but
- * run after it lost it (a deploy without one) is completed as "not configured",
- * said once in the log, rather than retried into a silent failure.
+ * run after it lost it (a deploy without one) is completed as "not configured"
+ * rather than retried into a silent failure.
  */
 export async function runClassificationJob(
   data: ClassifyJobData,
@@ -122,8 +122,9 @@ export async function runClassificationJob(
 
 /**
  * Queues a new ticket for classification inside `tx`, the transaction that
- * creates it. With no OPENAI_API_KEY nothing is queued (said once in the
- * log): tickets arrive uncategorized, as before.
+ * creates it, so the ticket and its job are stored, or rolled back, together:
+ * a ticket can't exist without its job. With no OPENAI_API_KEY nothing is
+ * queued, and tickets arrive uncategorized.
  */
 export async function enqueueClassification(tx: Prisma.TransactionClient, data: ClassifyJobData): Promise<void> {
   if (!hasOpenAIKey()) return warnNotConfigured();
