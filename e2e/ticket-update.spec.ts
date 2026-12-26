@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { TicketCategory, TicketStatus, type TicketAssignee, type TicketDetail, type TicketDetailResponse } from "core";
-import { SERVER_URL, agentCookie, patchTicket } from "./api-helpers";
+import { TicketCategory, TicketStatus, type TicketAssignee } from "core";
+import { agentCookie, getTicket, patchTicket } from "./api-helpers";
 import { ADMIN } from "./auth-helpers";
 import { db } from "./db";
 import { createTicket } from "./inbound-helpers";
@@ -11,12 +11,6 @@ import { createTicket } from "./inbound-helpers";
 // - the body's rules and 400 wording: core/src/schemas/tickets.test.ts
 // - 401, 404, a malformed id, an empty body and soft-deleted assignees:
 //   e2e/ticket-assignment.spec.ts
-async function getTicket(id: number, cookie: string): Promise<TicketDetail> {
-  const res = await fetch(`${SERVER_URL}/api/tickets/${id}`, { headers: { Cookie: cookie } });
-  expect(res.status).toBe(200);
-  const { ticket } = (await res.json()) as TicketDetailResponse;
-  return ticket;
-}
 
 const adminAssignee = async (): Promise<TicketAssignee> => {
   const admin = await db.user.findUniqueOrThrow({ where: { email: ADMIN.email } });

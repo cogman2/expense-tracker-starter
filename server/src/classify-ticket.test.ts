@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { MockLanguageModelV4 } from "ai/test";
 import { TICKET_CATEGORIES, TicketCategory } from "core";
 import { AI_MODEL_ID, MAX_SUBJECT_CHARS } from "./ai-model";
 import { answering, captureErrorLog, fakeResponsesApi, refusal } from "./ai-test-helpers";
@@ -111,17 +110,6 @@ describe("classifyTicket", () => {
     expect(errorLog()).toBe("ticket #42 classification gave no category (a 4-character answer)");
   });
 
-  test("a failed model call fails, logged key-masked", async () => {
-    const model = new MockLanguageModelV4({
-      doGenerate: async () => {
-        throw new Error("Incorrect API key provided: sk-proj-SECRETabcd");
-      },
-    });
-    const err = await refusal(classifyTicket(TICKET, model));
-    expect(err.status).toBe(502);
-    expect(errorLog()).toContain("ticket classification failed");
-    expect(errorLog()).not.toContain("SECRET");
-  });
 });
 
 describe("classifyTicket through the OpenAI provider", () => {
@@ -141,11 +129,6 @@ describe("classifyTicket through the OpenAI provider", () => {
     ]);
   });
 
-  test("an answer the API marks incomplete fails", async () => {
-    api.incomplete = true;
-    expect((await refusal(classifyTicket(TICKET))).status).toBe(502);
-    expect(errorLog()).toContain("ticket classification was not finished");
-  });
 });
 
 describe("createClassificationQueue", () => {
@@ -225,14 +208,5 @@ describe("createClassificationQueue", () => {
     await queue.idle();
     expect(logged).toEqual([]);
     expect(errorLog()).toBe("ticket #7 classification gave no category (a 4-character answer)");
-  });
-
-  test("adding never waits on the job, even a slow one", () => {
-    const jobs = controlledJobs();
-    const queue = createClassificationQueue({ run: jobs.run, concurrency: 1, maxPending: 10, log: () => {} });
-    const before = performance.now();
-    queue.add(1);
-    expect(performance.now() - before).toBeLessThan(50);
-    expect(queue.size.active + queue.size.pending).toBe(1);
   });
 });

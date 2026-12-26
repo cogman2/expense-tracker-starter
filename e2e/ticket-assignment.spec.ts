@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField, type AssigneesResponse, type TicketAssignee, type TicketDetailResponse } from "core";
-import { SERVER_URL, adminCookie, agentCookie, patchTicket } from "./api-helpers";
+import { Role, SortOrder, TICKETS_PAGE_SIZE, TicketSortField, type AssigneesResponse, type TicketAssignee } from "core";
+import { SERVER_URL, adminCookie, agentCookie, getTicket, patchTicket } from "./api-helpers";
 import { ADMIN, AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { db } from "./db";
 import { createTicket, uid } from "./inbound-helpers";
@@ -11,11 +11,8 @@ import { createTicket, uid } from "./inbound-helpers";
 // persistence, and the soft-delete cascade (server/src/routes/{tickets,users}.ts).
 type ApiUser = { id: string; name: string; email: string };
 
-async function getTicketAssignee(id: number, cookie: string): Promise<TicketAssignee | null> {
-  const res = await fetch(`${SERVER_URL}/api/tickets/${id}`, { headers: { Cookie: cookie } });
-  expect(res.status).toBe(200);
-  return ((await res.json()) as TicketDetailResponse).ticket.assignee;
-}
+const getTicketAssignee = async (id: number, cookie: string): Promise<TicketAssignee | null> =>
+  (await getTicket(id, cookie)).assignee;
 
 async function getAssignees(cookie: string): Promise<TicketAssignee[]> {
   const res = await fetch(`${SERVER_URL}/api/tickets/assignees`, { headers: { Cookie: cookie } });

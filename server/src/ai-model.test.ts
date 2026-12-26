@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { clip, defangTags, emailText, openAIBaseURL, redactKeys } from "./ai-model";
+import { clip, defangTags, emailText, hasOpenAIKey, oneLine, openAIBaseURL, redactKeys } from "./ai-model";
 
-// The AI plumbing the features share. How a call is made and fails is pinned
-// through the features themselves (polish-reply.test.ts, summarize-ticket.test.ts).
+// The AI plumbing the features share. How a call is made and fails (runModel)
+// is pinned through Polish and Summarize (polish-reply.test.ts,
+// summarize-ticket.test.ts); classify-ticket.test.ts checks only its own label.
 
 describe("openAIBaseURL", () => {
   const saved = { env: process.env.NODE_ENV, url: process.env.OPENAI_BASE_URL };
@@ -40,6 +41,27 @@ describe("clip", () => {
   test("keeps text at the limit whole and marks a cut, counting code points", () => {
     expect(clip("ééé", 3)).toBe("ééé");
     expect(clip("éééé", 3)).toBe("ééé\n[…truncated]");
+  });
+});
+
+describe("oneLine", () => {
+  test("collapses whitespace and keeps a cut on the line", () => {
+    expect(oneLine("  a\n\tb\r\n c ", 10)).toBe("a b c");
+    expect(oneLine("ab\ncd", 3)).toBe("ab […truncated]");
+  });
+});
+
+describe("hasOpenAIKey", () => {
+  const saved = process.env.OPENAI_API_KEY;
+  afterEach(() => {
+    process.env.OPENAI_API_KEY = saved;
+  });
+
+  test("a blank key is no key", () => {
+    process.env.OPENAI_API_KEY = "  ";
+    expect(hasOpenAIKey()).toBe(false);
+    process.env.OPENAI_API_KEY = "sk-test";
+    expect(hasOpenAIKey()).toBe(true);
   });
 });
 

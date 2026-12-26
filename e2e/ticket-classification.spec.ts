@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { TICKET_CATEGORY_LABELS, TicketCategory, type TicketDetailResponse } from "core";
-import { SERVER_URL, agentCookie, patchTicket } from "./api-helpers";
+import { TICKET_CATEGORY_LABELS, TicketCategory } from "core";
+import { agentCookie, getTicket, patchTicket } from "./api-helpers";
 import { AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { buildEmail, createTicket, post, uid } from "./inbound-helpers";
 import { FAKE_MODEL_FAIL_MARKER, FAKE_OPENAI_URL, classifyAs } from "./openai-env";
@@ -15,11 +15,7 @@ import { FAKE_MODEL_FAIL_MARKER, FAKE_OPENAI_URL, classifyAs } from "./openai-en
 // put ours behind a few: wait for the real outcome, with room to spare.
 const POLL = { timeout: 15_000 };
 
-async function categoryOf(ticketId: number, cookie: string): Promise<string | null> {
-  const res = await fetch(`${SERVER_URL}/api/tickets/${ticketId}`, { headers: { Cookie: cookie } });
-  expect(res.status).toBe(200);
-  return ((await res.json()) as TicketDetailResponse).ticket.category;
-}
+const categoryOf = async (ticketId: number, cookie: string) => (await getTicket(ticketId, cookie)).category;
 
 async function modelAnswered(token: string): Promise<boolean> {
   const res = await fetch(`${FAKE_OPENAI_URL}/answered?text=${encodeURIComponent(token)}`);
@@ -79,18 +75,6 @@ test.describe("background ticket classification", () => {
     const { ticketId } = await newTicket(classifyAs(TicketCategory.refund_request));
 
     // Whether the model ran before or after this, the agent's choice must be the end state.
-    const patched = await patchTicket(ticketId, { category: TicketCategory.general_question }, cookie);
-    expect(patched.status).toBe(200);
-
-    await waitForQueueToDrain(cookie);
-    expect(await categoryOf(ticketId, cookie)).toBe(TicketCategory.general_question);
-  });
-
-  test("an agent's change to a classified ticket sticks", async () => {
-    const cookie = await agentCookie();
-    const { ticketId } = await newTicket(classifyAs(TicketCategory.refund_request));
-    await expect.poll(() => categoryOf(ticketId, cookie), POLL).toBe(TicketCategory.refund_request);
-
     const patched = await patchTicket(ticketId, { category: TicketCategory.general_question }, cookie);
     expect(patched.status).toBe(200);
 

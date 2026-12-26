@@ -2,6 +2,7 @@
 // the database. routes/webhooks.ts calls enqueueClassification after it has
 // answered the email provider, so OpenAI's speed (or outage) never reaches the
 // webhook.
+import { hasOpenAIKey } from "./ai-model";
 import { prisma } from "./db";
 import { classifyTicket, createClassificationQueue } from "./classify-ticket";
 
@@ -47,7 +48,7 @@ let warnedOff = false;
  * uncategorized, as before.
  */
 export function enqueueClassification(ticketId: number): void {
-  if (!process.env.OPENAI_API_KEY?.trim()) {
+  if (!hasOpenAIKey()) {
     if (!warnedOff) {
       warnedOff = true;
       console.error("[classify] OPENAI_API_KEY is not set: new tickets are not classified");

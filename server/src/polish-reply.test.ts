@@ -155,13 +155,13 @@ describe("polishPrompt", () => {
   });
 
   // An inbound email may be megabytes; the model sees only the start of it.
-  test("cuts a huge customer message and subject, and says so", () => {
+  test("cuts a huge customer message and subject, and says so, the subject on one line", () => {
     const prompt = polishPrompt("hi", {
       ...CONTEXT,
       subject: "s".repeat(MAX_SUBJECT_CHARS + 50),
       latestMessage: "m".repeat(4_000_000),
     });
-    expect(prompt).toContain(`Ticket subject: ${"s".repeat(MAX_SUBJECT_CHARS)}\n[…truncated]`);
+    expect(prompt).toContain(`Ticket subject: ${"s".repeat(MAX_SUBJECT_CHARS)} […truncated]\nCustomer's latest message:`);
     expect(prompt).toContain(`${"m".repeat(MAX_MESSAGE_CHARS)}\n[…truncated]\n</customer_message>`);
     expect(prompt.length).toBeLessThan(MAX_MESSAGE_CHARS + MAX_SUBJECT_CHARS + 500);
   });

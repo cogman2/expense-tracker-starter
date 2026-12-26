@@ -25,10 +25,16 @@ export function openAIBaseURL(): string {
  * server has no OPENAI_API_KEY.
  */
 export function openAIModel(notConfigured: string): LanguageModel {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const apiKey = openAIKey();
   if (!apiKey) throw new HttpError(503, notConfigured);
   return createOpenAI({ apiKey, baseURL: openAIBaseURL() })(AI_MODEL_ID);
 }
+
+/** The server's OpenAI key, or undefined when none is set (blank counts as none). */
+const openAIKey = () => process.env.OPENAI_API_KEY?.trim() || undefined;
+
+/** Whether the AI features are configured: false while OPENAI_API_KEY is unset or blank. */
+export const hasOpenAIKey = () => openAIKey() !== undefined;
 
 /** Masks anything shaped like an API key (OpenAI's errors quote key fragments). */
 export function redactKeys(text: string): string {
@@ -43,6 +49,15 @@ export const MAX_SUBJECT_CHARS = 300;
 export function clip(text: string, max: number): string {
   const chars = [...text];
   return chars.length <= max ? text : `${chars.slice(0, max).join("")}\n[…truncated]`;
+}
+
+/**
+ * `text` on one line, clipped to `max`: for a subject or a name, which must
+ * not start lines of their own in a prompt. Whitespace is collapsed again
+ * after clipping, so clip's "[…truncated]" stays on the line too.
+ */
+export function oneLine(text: string, max: number): string {
+  return clip(text.replace(/\s+/g, " ").trim(), max).replace(/\s+/g, " ");
 }
 
 /**

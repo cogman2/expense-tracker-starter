@@ -4,7 +4,7 @@
 // to Prisma, so this module's tests run without one.
 import type { LanguageModel } from "ai";
 import { TICKET_CATEGORIES, TICKET_CATEGORY_LABELS, type TicketCategoryValue } from "core";
-import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, emailText, openAIModel, runModel } from "./ai-model";
+import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, emailText, oneLine, openAIModel, runModel } from "./ai-model";
 import { HttpError } from "./http-error";
 
 /** What a ticket is classified from: its subject and the email that opened it. */
@@ -49,7 +49,7 @@ export const CLASSIFY_FAILED_MESSAGE = "could not classify the ticket";
 
 /** The ticket laid out for the model; the email is marked as data. */
 export function classifyPrompt(ticket: ClassifyInput): string {
-  const subject = clip(ticket.subject.replace(/\s+/g, " ").trim(), MAX_SUBJECT_CHARS).replace(/\s+/g, " ");
+  const subject = oneLine(ticket.subject, MAX_SUBJECT_CHARS);
   const email = clip(emailText(ticket.bodyText, ticket.bodyHtml).trim() || "(empty)", MAX_CLASSIFY_EMAIL_CHARS);
   return [
     `Ticket subject: ${defangTags(subject, SECTION_TAGS)}`,

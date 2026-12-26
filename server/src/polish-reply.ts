@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
 import { createReplySchema } from "core";
-import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, openAIModel, runModel } from "./ai-model";
+import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, oneLine, openAIModel, runModel } from "./ai-model";
 
 /** Background the model gets with the draft, from the ticket being answered. */
 export interface PolishContext {
@@ -48,7 +48,7 @@ export function defang(text: string): string {
 /** The draft and its ticket, laid out for the model; the customer's text is marked as data. */
 export function polishPrompt(draft: string, context: PolishContext): string {
   return [
-    `Ticket subject: ${defang(clip(context.subject, MAX_SUBJECT_CHARS))}`,
+    `Ticket subject: ${defang(oneLine(context.subject, MAX_SUBJECT_CHARS))}`,
     "Customer's latest message:",
     "<customer_message>",
     defang(clip(context.latestMessage?.trim() || "(none)", MAX_MESSAGE_CHARS)),

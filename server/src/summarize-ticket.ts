@@ -1,6 +1,6 @@
 import type { LanguageModel } from "ai";
 import { hasVisibleText } from "core";
-import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, emailText, openAIModel, runModel } from "./ai-model";
+import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, emailText, oneLine, openAIModel, runModel } from "./ai-model";
 
 /**
  * A ticket and its whole conversation, as the summary route loads it
@@ -57,10 +57,8 @@ export const MAX_SUMMARY_OUTPUT_TOKENS = 2_000;
 export const SUMMARY_FAILED_MESSAGE = "could not summarize the ticket, try again";
 
 const untrusted = (text: string) => defangTags(text, SECTION_TAGS);
-// Collapsed after clipping too: clip marks a cut on a new line, which would
-// break the one line a subject or name must stay on.
-const oneLine = (text: string, max: number) =>
-  untrusted(clip(text.replace(/\s+/g, " ").trim(), max).replace(/\s+/g, " "));
+/** A subject or name: on one line (./ai-model.ts), and defanged. */
+const line = (text: string, max: number) => untrusted(oneLine(text, max));
 
 /**
  * One entry of the conversation as the model sees it: a JSON object, so who
@@ -91,7 +89,7 @@ function conversationOf(ticket: SummaryTicket): Entry[] {
     .sort((a, b) => a.at.getTime() - b.at.getTime())
     .map((e) => ({
       from: e.from,
-      name: oneLine(e.name, MAX_NAME_CHARS),
+      name: line(e.name, MAX_NAME_CHARS),
       at: e.at.toISOString(),
       text: untrusted(clip(e.text.trim() || "(empty)", MAX_ENTRY_CHARS)),
     }));
@@ -127,8 +125,8 @@ export function summaryPrompt(ticket: SummaryTicket): string {
     `This ticket has ${plural(ticket.messages.length, "customer email", "customer emails")} ` +
     `and ${plural(ticket.replies.length, "agent reply", "agent replies")}.`;
   return [
-    `Ticket subject: ${oneLine(ticket.subject, MAX_SUBJECT_CHARS)}`,
-    `Customer: ${oneLine(ticket.customer.name || ticket.customer.email, MAX_NAME_CHARS)}`,
+    `Ticket subject: ${line(ticket.subject, MAX_SUBJECT_CHARS)}`,
+    `Customer: ${line(ticket.customer.name || ticket.customer.email, MAX_NAME_CHARS)}`,
     counts,
     "",
     "<conversation>",
