@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 
 // Rate limiters for the auth surface. Applied everywhere but NODE_ENV=development
 // or test (rateLimitsApply, used by index.ts).
