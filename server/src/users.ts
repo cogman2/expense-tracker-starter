@@ -79,7 +79,7 @@ export async function createCredentialUser(input: NewCredentialUser): Promise<Pu
       name: input.name,
       role: input.role,
       emailVerified: true,
-    });
+    }, { method: "admin" });
   } catch (err) {
     if (isEmailTaken(err)) return null;
     throw err;
