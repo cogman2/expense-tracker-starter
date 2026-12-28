@@ -13,6 +13,7 @@ import {
   frameReply,
   polishPrompt,
   polishReply,
+  polishTooLongMessage,
   signReply,
   type PolishContext,
 } from "./polish-reply";
@@ -90,6 +91,28 @@ describe("polishReply", () => {
     const room = REPLY_MAX_LENGTH - [...signed("")].length;
     const err = await refusal(polishReply("draft", CONTEXT, answering("é".repeat(room + 1))));
     expect(err.status).toBe(502);
+  });
+
+  // QC F1: a draft its own frame pushes past the limit was a 502 "try again"
+  // after a paid call that could never succeed.
+  test("a draft its greeting and sign-off push past REPLY_MAX_LENGTH is a 400 saying how much to cut, with no model call", async () => {
+    const room = REPLY_MAX_LENGTH - [...signed("")].length;
+    const model = answering("ok");
+    const err = await refusal(polishReply("é".repeat(room + 3), CONTEXT, model));
+    expect([err.status, err.message]).toEqual([400, polishTooLongMessage(3)]);
+    expect(err.message).toBe("reply is too long to polish: shorten it by 3 characters");
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
+  test("a draft that fits with its greeting and sign-off at exactly REPLY_MAX_LENGTH is polished", async () => {
+    const room = REPLY_MAX_LENGTH - [...signed("")].length;
+    const model = answering("ok");
+    expect(await polishReply("é".repeat(room), CONTEXT, model)).toBe(signed("ok"));
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  test("the too-long message counts one character as one", () => {
+    expect(polishTooLongMessage(1)).toBe("reply is too long to polish: shorten it by 1 character");
   });
 
   test("without OPENAI_API_KEY it is a 503", async () => {

@@ -1,6 +1,7 @@
 import type { LanguageModel } from "ai";
-import { createReplySchema } from "core";
+import { REPLY_MAX_LENGTH, createReplySchema } from "core";
 import { MAX_SUBJECT_CHARS, aiFailed, clip, defangTags, oneLine, openAIModel, runModel } from "./ai-model";
+import { HttpError } from "./http-error";
 
 /** Background the model gets with the draft, from the ticket being answered. */
 export interface PolishContext {
@@ -117,20 +118,32 @@ export const MAX_OUTPUT_TOKENS = 4_000;
 /** What the agent sees whenever the model can't give a usable answer. */
 export const POLISH_FAILED_MESSAGE = "could not polish the reply, try again";
 
+/**
+ * What the agent sees when the draft, once greeted and signed, is already over
+ * REPLY_MAX_LENGTH: no answer could fit, so this is said before any model call,
+ * with how much to cut, rather than a "try again" that can never succeed.
+ */
+export const polishTooLongMessage = (excess: number) =>
+  `reply is too long to polish: shorten it by ${excess} character${excess === 1 ? "" : "s"}`;
+
 /** gpt-5.4-nano, or a 503 while the server has no OPENAI_API_KEY. */
 const defaultModel = () => openAIModel("reply polishing is not configured");
 
 /**
- * Rewrites a draft reply and returns the result; nothing is stored. A failed
- * model call, or an answer that could not be sent as a reply, is a 502 — the
- * provider's error is logged, not sent, as it may name the account or the key.
- * `model` is for tests.
+ * Rewrites a draft reply and returns the result; nothing is stored. A draft
+ * that its greeting and sign-off alone push past REPLY_MAX_LENGTH is a 400,
+ * without a model call. A failed model call, or an answer that could not be
+ * sent as a reply, is a 502 — the provider's error is logged, not sent, as it
+ * may name the account or the key. `model` is for tests.
  */
 export async function polishReply(
   draft: string,
   context: PolishContext,
   model: LanguageModel = defaultModel(),
 ): Promise<string> {
+  const excess = [...frameReply(draft, context)].length - REPLY_MAX_LENGTH;
+  if (excess > 0) throw new HttpError(400, polishTooLongMessage(excess));
+
   const text = await runModel({
     model,
     instructions: INSTRUCTIONS,

@@ -31,6 +31,15 @@ const PORT = Number(process.env.PORT ?? 3000);
 app.disable("x-powered-by");
 app.use(helmet());
 
+// Nothing under /api is cached: ticket answers carry customer names, emails
+// and conversations, and auth answers carry sessions. no-store keeps them out
+// of the browser's and any proxy's cache, so they don't outlive a sign-out.
+// Set before every /api handler, Better Auth's included.
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
 // Trust the reverse proxy so client IPs (not the proxy's) are the rate-limit
 // keys. TRUST_PROXY is the number of proxy hops in front of the app; production
 // assumes one. Without a proxy it must stay off, or a client could pick its own

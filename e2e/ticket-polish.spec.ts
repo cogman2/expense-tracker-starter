@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { REPLY_MAX_LENGTH } from "core";
 import type { PolishReplyResponse } from "core";
 import { SERVER_URL, agentCookie, getReplies } from "./api-helpers";
 import { AGENT, loginAndWaitForHome } from "./auth-helpers";
 import { createTicket } from "./inbound-helpers";
-import { POLISHED_PREFIX, FAKE_MODEL_FAIL_MARKER } from "./openai-env";
+import { FAKE_MODEL_FAIL_MARKER, FAKE_OPENAI_URL, POLISHED_PREFIX } from "./openai-env";
+import { uid } from "./inbound-helpers";
 
 // POST /api/tickets/:id/replies/polish against the real stack, with the model
 // replaced by e2e/fake-openai.ts. Button states and draft storage are covered by
@@ -73,6 +75,43 @@ test.describe("POST /api/tickets/:id/replies/polish", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "could not polish the reply, try again" });
     expect(await getReplies(ticketId, cookie)).toEqual([]);
+  });
+});
+
+/** How many prompts containing `token` the fake model has received. */
+async function modelRequestsWith(token: string): Promise<number> {
+  const res = await fetch(`${FAKE_OPENAI_URL}/received?text=${encodeURIComponent(token)}`);
+  return ((await res.json()) as { count: number }).count;
+}
+
+/** The characters greeting and sign-off add to a draft: "Hi Test,\n\n" + "\n\nBest regards,\n<agent>". */
+const FRAME_LENGTH = signedByAgent("").length;
+
+test.describe("polishing a draft too long to frame", () => {
+  test("is 400 with how much to cut, before any model call", async () => {
+    const token = `toolong-${uid()}`;
+    const excess = 3;
+    const draft = token + "a".repeat(REPLY_MAX_LENGTH - FRAME_LENGTH + excess - token.length);
+    expect(draft.length + FRAME_LENGTH).toBe(REPLY_MAX_LENGTH + excess);
+    const { ticketId } = await createTicket();
+
+    const res = await postPolish(ticketId, { body: draft }, await agentCookie());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "reply is too long to polish: shorten it by 3 characters" });
+    expect(await modelRequestsWith(token)).toBe(0);
+  });
+
+  test("a draft whose polished, framed answer fills the limit exactly is still polished", async () => {
+    const token = `fits-${uid()}`;
+    const draft = token + "a".repeat(REPLY_MAX_LENGTH - FRAME_LENGTH - POLISHED_PREFIX.length - token.length);
+    const { ticketId } = await createTicket();
+
+    const res = await postPolish(ticketId, { body: draft }, await agentCookie());
+    expect(res.status).toBe(200);
+    const { body } = (await res.json()) as PolishReplyResponse;
+    expect(body).toBe(signedByAgent(`${POLISHED_PREFIX}${draft}`));
+    expect(body).toHaveLength(REPLY_MAX_LENGTH);
+    expect(await modelRequestsWith(token)).toBe(1);
   });
 });
 
